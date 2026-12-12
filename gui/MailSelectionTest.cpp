@@ -2868,8 +2868,17 @@ public:
             await([&]{return shown("replyQuoteRow") && shown("replyQuoteToggle");},"a reply says it quotes the message it answers");
             auto *note=find(window->contentItem(),"replyQuoteNote"); require(note,"quote note");
             require(note->property("text").toString()=="Quotes Sender's message below your reply","the quote names whose message it is");
+            require(!h.creations.last().contains("quote_format"),"a reply to mail read as text quotes it as text");
+            // Unfolding leaves what was written where it is, and shows the
+            // quote as the message is read: text here.
+            auto *bodyScroll=find(window->contentItem(),"replyBodyScroll"); require(bodyScroll,"reply body");
+            auto *bodyView=bodyScroll->property("contentItem").value<QQuickItem*>(); require(bodyView,"reply body view");
+            const auto before=bodyView->property("contentY").toReal();
             press("replyQuoteToggle");
-            await([&]{return shown("replyQuotePreview");},"··· unfolds the quoted message");
+            await([&]{return shown("replyQuotePreview") && shown("replyQuoteText");},"··· unfolds the quoted message as text");
+            { QElapsedTimer t; t.start(); while (t.elapsed()<150) QCoreApplication::processEvents(QEventLoop::AllEvents,10); }
+            require(!find(window->contentItem(),"replyQuoteHtml")->property("active").toBool(),"a text quote shows no HTML");
+            require(qAbs(bodyView->property("contentY").toReal()-before)<1,"unfolding the quote does not scroll what was written away");
             const auto id=h.backend.m_draft.value("draft_id").toString();
             press("replyQuoteChoice");
             await([&]{return !h.backend.m_draftDirty && !h.backend.m_savingDraft && h.drafts[id].value("quote_original")==false;},"Leave out saves the choice");
@@ -2877,17 +2886,22 @@ public:
             press("replyQuoteChoice");
             await([&]{return !h.backend.m_draftDirty && !h.backend.m_savingDraft && !h.drafts[id].contains("quote_original");},"Quote it saves the choice");
             require(note->property("text").toString().startsWith("Quotes Sender"),"the quote is back");
+            // A sender read as HTML is quoted as HTML.
+            h.backend.m_preferences["html_senders"]=QVariantList{QVariantMap{{"account",h.backend.m_account},{"email","sender@example.test"}}};
+            h.backend.beginDraft("reply_all"); created(3,"reply_all","a-original","Reply all after the quote checks");
+            require(h.creations.last()["quote_format"]=="html","a reply to mail read as HTML quotes it as HTML");
+            h.backend.m_preferences.remove("html_senders");
         }
         // Each message's own menu answers that message.
         QMetaObject::invokeMethod(mail,"scrollToMember",Q_ARG(QVariant,QVariant("a-original")));
         await([&]{return shown("messageMore_a-original");},"the earlier message opens");
         press("messageMore_a-original");
         await([&]{return shown("contextReply") && shown("contextReplyAll") && shown("contextForward");},"a message Cc'd to someone offers Reply all");
-        press("contextReplyAll"); created(3,"reply_all","a-original","the message's Reply all answers it");
+        press("contextReplyAll"); created(4,"reply_all","a-original","the message's Reply all answers it");
         press("messageMore_a-forward");
         await([&]{return shown("contextReply") && shown("contextForward");},"the forward's menu");
         require(!shown("contextReplyAll"),"your own message with no Cc has no Reply all");
-        press("contextReply"); created(4,"reply","a-forward","the forward's own Reply answers the forward");
+        press("contextReply"); created(5,"reply","a-forward","the forward's own Reply answers the forward");
         qInfo()<<"Thread actions skip a sent forward, and each message's menu answers that message.";
     }
     // The reader's subject, a sender's name and address, and a summary select

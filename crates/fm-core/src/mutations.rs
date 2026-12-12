@@ -77,6 +77,7 @@ impl Store {
                 "conversation_id",
                 "source_message_id",
                 "forward_format",
+                "quote_format",
                 "request_id",
             ],
             "draft_attachment_import" => &["draft_id", "expected_revision", "request_id", "path"],

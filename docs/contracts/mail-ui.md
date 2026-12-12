@@ -1,5 +1,15 @@
 # Mail UI, reader and human composer
 
+## D230 — the unfolded quote stays put and follows the reading format (Mail UI170)
+
+Changes Mail UI169.
+
+- **Format.** A reply or reply all asks for `quote_format: html` when its source's sender is read as HTML (`html_senders`, as a forward's `forward_format`). The unfolded quote shows the original through `quotedView` only when the draft has `quote_html`; otherwise it shows the message's text, as the reader's text view does.
+- **No jump.** "···" no longer scrolls the message area: the author's words stay where they are and the quote unfolds under them.
+- **Name.** A sender's name ending in "s" takes a bare apostrophe: "Quotes Example Ops' message below your reply".
+
+Consumers: `ReplyComposer` (`quoteHtml`, `showQuote`), `MailBackend` (`quote_format` on create); `gui-mail-selection`.
+
 ## D229 — the reply's quote (Mail UI169)
 
 - A reply or reply all to mail that isn't encrypted shows a row above the format bar: a "···" button and "Quotes Sender's message below your reply" (or "Quotes the message it answers below your reply" away from its conversation), then a **Leave out** link. Left out, the row reads "Sent without the message it answers" with **Quote it**, and has no "···". The link is hidden on read-only drafts and disabled while the draft is locked. It saves through `MailBackend.setDraftQuote` (`quote_original`).

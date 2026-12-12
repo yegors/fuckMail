@@ -1,5 +1,14 @@
 # Core and storage
 
+## D230 — a reply quotes the way its original is read (Core110)
+
+Changes Core109's quote format; what is quoted and when is unchanged.
+
+- `draft_create` takes an optional `quote_format`, `html` or `text` (the default), for a `reply` or `reply_all`; any other value, or `quote_format` on another mode, is `invalid_request`. With `html`, a source that has an HTML part (at most 512 KiB) records `quote_html: true` in the routing JSON, and saves keep it.
+- The sent quote's blockquote holds the original's HTML and the inline images it shows only with `quote_html`; otherwise it holds the original's text, line by line, and no inline images. The plain part quotes the text either way.
+
+Consumers: Mail UI170, CLI70. No schema, fixture or protocol-version change.
+
 ## D229 — replies quote the message they answer (Core109)
 
 - `composition::compose_prepared`, which builds the MIME for sending, Gmail draft upload and capture, now quotes the answered message under a `reply` or `reply_all`: it reads the verified source (`source_hash`) again and adds, after the author's words, "On Fri, 11 Sep 2026 at 15:00, Name <address> wrote:" (the original's Date in its sender's own time) and the original. The HTML part gets a Gmail `gmail_quote` block with the original's HTML (`fm_mail::html_view::html_part`, at most 512 KiB; its text otherwise) in a `blockquote`, and the inline images it shows as `cid:` parts. The plain part gets the original's whole text with `> ` on every line, `>` on blank ones, at most 256 KiB. The author's text becomes HTML when they used no formatting, so such a reply is now multipart/alternative.
