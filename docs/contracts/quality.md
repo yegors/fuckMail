@@ -1,5 +1,13 @@
 # Quality, performance and release acceptance
 
+## D230 — quote format and unfolding checks (Quality107)
+
+Core110, Mail UI170, CLI70; no schema, fixture or protocol change.
+
+- `fm-core` `replies_quote_the_message_they_answer_unless_left_out`: a reply created with `quote_format: html` records `quote_html` and keeps it on save; created without it, the same HTML original is quoted as text in both parts with no inline images; `quote_format` on a forward or with another value is `invalid_request`.
+- `gui-mail-selection` (`replySources`): a reply to mail read as text sends no `quote_format`; "···" shows the text preview and no HTML, and the message area's scroll position is unchanged; a reply all to a sender read as HTML asks for `quote_format: html`.
+- `gui-composer-input`: the fixture answers the thread read that opening a draft makes with the test's thread. It answered with an empty one, which raced the HTML-forward check and failed it now and then (also in CI before Core109).
+
 ## D229 — reply quote checks (Quality106)
 
 Core109, Mail UI169, CLI69; no schema, fixture or protocol change.

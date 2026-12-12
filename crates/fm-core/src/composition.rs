@@ -216,10 +216,11 @@ fn inline_parts(
 }
 
 /// The quote a reply or reply all sends after the author's words: the
-/// answered message under "On <date>, <sender> wrote:", its HTML in a Gmail
-/// blockquote (its text when it has no HTML within [`MAX_HTML`]) and its
-/// whole text with `> ` in the plain part, so mail clients without threads
-/// show what is answered. `None` for other drafts, a draft whose author left
+/// answered message under "On <date>, <sender> wrote:" in a Gmail
+/// blockquote, and its whole text with `> ` in the plain part, so mail
+/// clients without threads show what is answered. The blockquote holds its
+/// HTML and inline images when the draft has `quote_html` (it was read as
+/// HTML, and has HTML within [`MAX_HTML`]), else its text. `None` for other drafts, a draft whose author left
 /// the quote out (`quote_original: false`), a reply to encrypted mail, whose
 /// original must not go out readable, and a source that is missing or
 /// unreadable: the reply then goes without it rather than not at all.
@@ -248,15 +249,17 @@ fn quoted_original(
         return None;
     }
     let attribution = attribution(&parsed);
-    let quoted_html =
-        match fm_mail::html_view::html_part(&parsed).filter(|html| html.len() <= MAX_HTML) {
-            Some(html) => document_body(html),
-            None => text
-                .lines()
-                .map(escape_html)
-                .collect::<Vec<_>>()
-                .join("<br>"),
-        };
+    // Its HTML when it was read that way, else its text.
+    let quoted_html = match fm_mail::html_view::html_part(&parsed)
+        .filter(|html| draft["quote_html"] == true && html.len() <= MAX_HTML)
+    {
+        Some(html) => document_body(html),
+        None => text
+            .lines()
+            .map(escape_html)
+            .collect::<Vec<_>>()
+            .join("<br>"),
+    };
     let html = format!(
         "<br><br><div class=\"gmail_quote\"><div dir=\"ltr\" class=\"gmail_attr\">{}<br></div><blockquote class=\"gmail_quote\" style=\"margin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,204);padding-left:1ex\">{}</blockquote></div>",
         escape_html(&attribution),
@@ -284,7 +287,11 @@ fn quoted_original(
     Some(ForwardedOriginal {
         html,
         text,
-        inline: inline_parts(account, &parsed),
+        inline: if draft["quote_html"] == true {
+            inline_parts(account, &parsed)
+        } else {
+            Vec::new()
+        },
     })
 }
 
@@ -897,7 +904,10 @@ impl Store {
 /// reply's threading and quotes `body`, the stored text, line by line with
 /// `> `. With `forward_html`, a forward of a message that has HTML quotes
 /// nothing and records `forward_html`; the original is sent after the
-/// author's words (see [`forwarded_original`]). The subject gains `Re:` or
+/// author's words (see [`forwarded_original`]). For a reply or reply all,
+/// `forward_html` asks for the answered message's HTML in its quote and
+/// records `quote_html` when it has HTML (see [`quoted_original`]). The
+/// subject gains `Re:` or
 /// `Fwd:` unless it already starts with it. `references` holds the source's
 /// own References; composing appends its Message-ID from
 /// `reply_to_message_id`.
@@ -976,6 +986,12 @@ pub(crate) fn routing_from_source(
     if html_forward {
         routing["forward_html"] = json!(true);
     }
+    if matches!(mode, "reply" | "reply_all")
+        && forward_html
+        && fm_mail::html_view::html_part(&parsed).is_some_and(|html| html.len() <= MAX_HTML)
+    {
+        routing["quote_html"] = json!(true);
+    }
     validate_routing(&routing)?;
     let quoted = if mode == "forward" && !html_forward {
         forward_quote(&parsed, body)
@@ -1033,18 +1049,24 @@ impl Store {
         if !["new", "reply", "reply_all", "forward"].contains(&mode) {
             return Err(err("invalid_request", "Unknown composition mode"));
         }
-        // A forward keeps the original's HTML when it was read that way.
-        let forward_html = match p.get("forward_format") {
-            None => false,
-            Some(format) if format == "html" => true,
-            Some(format) if format == "text" => false,
-            Some(_) => {
-                return Err(err(
-                    "invalid_request",
-                    "forward_format must be html or text",
-                ))
-            }
+        // A forward keeps the original's HTML when it was read that way, and
+        // a reply quotes it that way.
+        let format = |key: &str| match p.get(key) {
+            None => Ok(false),
+            Some(format) if format == "html" => Ok(true),
+            Some(format) if format == "text" => Ok(false),
+            Some(_) => Err(err(
+                "invalid_request",
+                &format!("{key} must be html or text"),
+            )),
         };
+        let forward_html = format("forward_format")? || format("quote_format")?;
+        if p.get("quote_format").is_some() && !matches!(mode, "reply" | "reply_all") {
+            return Err(err(
+                "invalid_request",
+                "quote_format is for a reply or reply all",
+            ));
+        }
         let (cid, mid, hash, routing, body) = if mode == "new" {
             if p.get("conversation_id").is_some() || p.get("source_message_id").is_some() {
                 return Err(err(
@@ -1240,8 +1262,10 @@ impl Store {
                 routing[key] = value.clone();
             }
         }
-        if draft["forward_html"] == true {
-            routing["forward_html"] = json!(true);
+        for key in ["forward_html", "quote_html"] {
+            if draft[key] == true {
+                routing[key] = json!(true);
+            }
         }
         // A reply quotes what it answers unless the author leaves it out;
         // that choice carries over unless this save changes it, and a

@@ -142,6 +142,11 @@ static void run() {
         const auto method=request["method"].toString(), id=request["id"].toString();
         const auto params=request["params"].toObject();
         if (method=="draft_attachment_import") { imports.append({peer,id,params}); return true; }
+        // A thread read answers with the thread the test set, so opening a
+        // draft that reads it again never empties it.
+        if (method=="conversation" && params["id"]==backend.m_selected && !backend.m_conversation.isEmpty()) {
+            peer->write(reply(id,QJsonObject::fromVariantMap(backend.m_conversation))); return true;
+        }
         if (method=="recipient_suggestions") { lookups.append({peer,id,params}); return true; }
         if (method=="draft_create") {
             created=params;

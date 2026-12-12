@@ -2765,3 +2765,16 @@ The founder relayed that people receiving their replies could not tell what was 
 - **Verification.** On macOS (arm64, debug build) the whole CTest suite passed, 39 of 39, including `rust-workspace`, `gui-mail-selection` (the composer row, preview and choice) and `gui-integration`, whose capture check now expects the author's exact words followed by the quote; clippy with warnings denied is clean (Quality106).
 
 Core109, Mail UI169, CLI69, Quality106.
+
+## D230 — A reply's quote stays put and follows the reading format (2026-12-10T00:53:50Z)
+
+The founder tried D229's quote and found it broken. Unfolding "···" scrolled the message area so their own words disappeared and the view sat part-way down. The quote always showed, and was sent, as HTML, whatever format the original was read in.
+
+- **Found, scrolling.** Unfolding scrolled the message area to the quote at once, before the quote had loaded, so the author's words went above the view and it stopped short.
+- **Found, format.** The preview always used the HTML view, and the engine always quoted the original's HTML, while the reader shows mail as text unless the sender is set to HTML.
+- **Change.** Unfolding no longer scrolls. A reply asks for an HTML quote only when its sender is read as HTML, as forwards already did (D216); otherwise the preview and the sent blockquote hold the original's text, with no inline images (Core110, Mail UI170, CLI70). A name ending in "s" takes a bare apostrophe in the composer's row.
+- **Found in passing.** `gui-composer-input` failed now and then, in CI on D227 and D229 and every run here: its fixture answered the thread read that opening a draft makes with an empty thread, which raced the forward check. The fixture now answers with the test's thread (Quality107).
+- **Not changed.** CI also fails on new RustSec advisories for SQLite, ammonia, lettre and chrono, and on two macOS timing limits (`gui-debug-console`, a `gui-integration` stage timeout). Those are separate from this work.
+- **Verification.** On macOS (arm64, debug build): the composition tests, clippy with warnings denied, `gui-mail-selection`, `gui-integration` and `gui-composer-input` (five runs in a row) pass, and a screenshot shows typed text staying in place above the unfolded text quote.
+
+Core110, Mail UI170, CLI70, Quality107.

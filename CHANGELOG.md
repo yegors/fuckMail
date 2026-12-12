@@ -2,6 +2,13 @@
 
 Notable changes to fuckMail. There are no tagged releases yet; everything is unreleased.
 
+## 2026-12-09
+
+- Unfolding a reply's quote with "···" no longer scrolls what you've written out of view.
+- A reply quotes the email the way you read it: as text unless you've chosen HTML for that sender, both in the preview and in what's sent. It was always HTML.
+- "Quotes Example Ops' message" instead of "Ops's".
+- `fm draft create --quote-format html|text` sets a reply's quote format.
+
 ## 2026-11-26
 
 - Replies and reply alls quote the email they answer below your words, under "On …, … wrote:", as Gmail and Outlook do, so people whose mail app has no threads can see what you're answering. fuckMail's own thread view still shows only your words.

@@ -1,5 +1,11 @@
 # CLI and external agent interface
 
+## D230 — reply quote format (CLI70)
+
+- `fm draft create --mode reply|reply_all --quote-format html|text` passes `quote_format` (Core110). Without it a reply quotes the original's text.
+
+Consumers: Core110.
+
 ## D229 — reply quote (CLI69)
 
 - `fm draft save --quote on|off` passes `quote_original` (Core109): whether a reply quotes the message it answers when sent. Left out, the saved choice stays; a reply quotes by default.

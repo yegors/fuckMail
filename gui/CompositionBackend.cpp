@@ -141,7 +141,9 @@ void MailBackend::beginDraftWithRecipient(const QString &mode, const QString &em
         || m_draftCreation["mode"].toString() != mode || m_draftCreation["source_message_id"].toString() != source || m_draftCreationEmail != email) {
         m_draftCreation = mutation(); m_draftCreation["mode"] = mode;
         if (mode != "new") { m_draftCreation["conversation_id"] = m_selected; m_draftCreation["source_message_id"] = source; }
+        // A forward sends, and a reply quotes, the original the way it is read here.
         if (mode == "forward" && forwardsAsHtml(source)) m_draftCreation["forward_format"] = "html";
+        if ((mode == "reply" || mode == "reply_all") && forwardsAsHtml(source)) m_draftCreation["quote_format"] = "html";
         m_draftCreationAccount = m_account;
         m_draftCreationEmail = email;
     }

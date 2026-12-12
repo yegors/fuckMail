@@ -1381,6 +1381,10 @@ enum Draft {
         /// your words, instead of quoting its text in the body.
         #[arg(long, value_parser=["html","text"])]
         forward_format: Option<String>,
+        /// A reply quotes the answered message's HTML below your words when
+        /// it has HTML, instead of its text (the default).
+        #[arg(long, value_parser=["html","text"])]
+        quote_format: Option<String>,
         /// Unique ID for this draft; generated when omitted.
         #[arg(long)]
         request_id: Option<String>,
@@ -3460,11 +3464,15 @@ async fn run(args: &Args) -> Result<(), Failure> {
                 conversation_id,
                 source_message_id,
                 forward_format,
+                quote_format,
                 request_id,
             } => {
                 let mut params = json!({"mode":mode,"request_id":request_id.clone().unwrap_or_else(fm_ipc::random_token)});
                 if let Some(format) = forward_format {
                     params["forward_format"] = json!(format);
+                }
+                if let Some(format) = quote_format {
+                    params["quote_format"] = json!(format);
                 }
                 if let Some(cid) = conversation_id {
                     params["conversation_id"] = json!(cid);

@@ -191,15 +191,11 @@ Item {
     // author's words; the author can leave it out. Never for encrypted mail.
     readonly property bool quotesOriginal: (mode === "reply" || mode === "reply_all") && !!backend.draft.source_message_id && backend.draft.replies_to_encrypted !== true
     readonly property bool quoteIncluded: backend.draft.quote_original !== false
+    // The quote goes as HTML when the original was read as HTML, else as text.
+    readonly property bool quoteHtml: backend.draft.quote_html === true
     property bool quoteShown: false
-    // Unfolded, the body scrolls to the quote's start.
-    function showQuote(shown) {
-        quoteShown = shown
-        if (shown) Qt.callLater(function() {
-            const view = composerScroll.contentItem
-            view.contentY = Math.max(0, Math.min(view.contentHeight - view.height, quoteBlock.y - 12))
-        })
-    }
+    // Unfolding leaves the body where it is: what was written stays in view.
+    function showQuote(shown) { quoteShown = shown }
     readonly property string quotedName: forwardedMessage ? String(forwardedMessage.sender_name || forwardedMessage.sender_email || "") : ""
     // The quoted message as HTML, from MailView; its text when it has none.
     property Component quotedView: null
@@ -543,12 +539,15 @@ Item {
                                 }
                                 Loader {
                                     id: quotedHtml
+                                    objectName: "replyQuoteHtml"
                                     width: parent.width
-                                    active: quoteBlock.visible && root.quoteShown && !!root.forwardedMessage && root.quotedView !== null
+                                    // HTML only when the quote goes as HTML: the original was read that way.
+                                    active: quoteBlock.visible && root.quoteShown && root.quoteHtml && !!root.forwardedMessage && root.quotedView !== null
                                     sourceComponent: root.quotedView
                                 }
                                 Text {
-                                    visible: !!root.forwardedMessage && (!quotedHtml.item || quotedHtml.item.failed === true)
+                                    objectName: "replyQuoteText"
+                                    visible: !!root.forwardedMessage && (!quotedHtml.active || !quotedHtml.item || quotedHtml.item.failed === true)
                                     width: parent.width; wrapMode: Text.Wrap; textFormat: Text.PlainText
                                     text: root.forwardedMessage ? String(root.forwardedMessage.text || "") : ""
                                     color: Theme.inkAlpha(.7); font: bodyEditor.font
@@ -654,7 +653,7 @@ Item {
                     objectName: "replyQuoteNote"
                     anchors.verticalCenter: parent.verticalCenter
                     text: root.quoteIncluded
-                        ? (root.quotedName ? "Quotes " + root.quotedName + "'s message below your reply" : "Quotes the message it answers below your reply")
+                        ? (root.quotedName ? "Quotes " + root.quotedName + (/s$/i.test(root.quotedName) ? "'" : "'s") + " message below your reply" : "Quotes the message it answers below your reply")
                         : "Sent without the message it answers"
                     textFormat: Text.PlainText; elide: Text.ElideRight
                     width: Math.min(implicitWidth, parent.width - quoteToggle.width - quoteChoice.width - 20)

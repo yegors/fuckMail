@@ -904,15 +904,17 @@ fn replies_quote_the_message_they_answer_unless_left_out() {
         let built = fm_mail::build_mail(&request, &identity, &parts).unwrap();
         (built.raw, parts.len())
     };
-    // An HTML original: its HTML in a Gmail blockquote under the attribution,
-    // its text quoted in the plain part, its inline logo alongside.
+    // An HTML original read as HTML: its HTML in a Gmail blockquote under
+    // the attribution, its text quoted in the plain part, its inline logo
+    // alongside.
     let (cid, mid) = ingest(&mut store, "quoted-html", html_source("quoted-html"));
     let reply = call(
         &mut store,
         "draft_create",
-        json!({"mode":"reply","conversation_id":cid,"source_message_id":mid,"request_id":"quoted-reply"}),
+        json!({"mode":"reply","conversation_id":cid,"source_message_id":mid,"request_id":"quoted-reply","quote_format":"html"}),
     );
     assert_eq!(reply["body"], "", "the quote is not in the editable body");
+    assert_eq!(reply["quote_html"], true);
     let saved = call(
         &mut store,
         "draft_save",
@@ -938,6 +940,55 @@ fn replies_quote_the_message_they_answer_unless_left_out() {
     assert!(html.contains("<h1 class=\"brand\">Quarterly numbers</h1>"));
     // The reader and the stored text still show only the author's words.
     assert_eq!(fm_mail::reply_contribution(&plain), "Agreed, ship it.");
+    let resaved = call(
+        &mut store,
+        "draft_save",
+        json!({"draft_id":reply["draft_id"],"expected_revision":2,"request_id":"quoted-resave","body":"Agreed."}),
+    );
+    assert_eq!(
+        resaved["quote_html"], true,
+        "a save keeps the quote's format"
+    );
+
+    // Read as text, the same original is quoted as text in both parts, with
+    // no inline images; text is the default.
+    let text_reply = call(
+        &mut store,
+        "draft_create",
+        json!({"mode":"reply","conversation_id":cid,"source_message_id":mid,"request_id":"quoted-text-reply"}),
+    );
+    assert!(text_reply["quote_html"].is_null());
+    let saved = call(
+        &mut store,
+        "draft_save",
+        json!({"draft_id":text_reply["draft_id"],"expected_revision":1,"request_id":"quoted-text-save","body":"Agreed."}),
+    );
+    let (raw, inline) = build(&store, &saved);
+    assert_eq!(inline, 0, "a text quote carries no inline images");
+    let parsed = mail_parser::MessageParser::default().parse(&raw).unwrap();
+    let html = parsed.body_html(0).unwrap();
+    assert!(html.contains("<blockquote class=\"gmail_quote\""));
+    assert!(html.contains("Plain words of the original") && !html.contains("Quarterly numbers"));
+    assert!(parsed
+        .body_text(0)
+        .unwrap()
+        .contains("wrote:\n> Plain words of the original"));
+    for (mode, format, request) in [
+        ("forward", "html", "quote-on-forward"),
+        ("reply", "rtf", "quote-rtf"),
+    ] {
+        assert_eq!(
+            store
+                .handle(
+                    "draft_create",
+                    Some(ACCOUNT),
+                    json!({"mode":mode,"conversation_id":cid,"source_message_id":mid,"request_id":request,"quote_format":format}),
+                )
+                .unwrap_err()
+                .code,
+            "invalid_request"
+        );
+    }
 
     // A plain original is quoted as text in both parts, reply all alike.
     let (plain_cid, plain_mid) = ingest(&mut store, "quoted-plain", source("quoted-plain", 7));
