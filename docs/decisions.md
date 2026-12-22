@@ -2819,3 +2819,16 @@ The founder could only delete events they had organized, and asked for any event
 - **Verification.** Synthetic data, macOS (arm64, debug build): engine tests for invited, locked, Gmail-made, other-meeting, repeating and lone events, and read-only calendars still refused; `gui-calendar-controls` for the card, keys, wording and editor. Not checked: a live Google account, Windows and Linux.
 
 Calendar51. Engine rules and one added row field; no schema, fixture or protocol version change.
+
+## D234 — The buttons under a thread always show (2026-12-22T20:07:38Z)
+
+The founder found the row of buttons under a long email out of reach without scrolling to its end.
+
+- **Change.** While the row's place is below the reader's view it stands at the reader's foot, over the thread, and settles into its place as the end scrolls into view. The place keeps its height, so nothing moves. This is how an open reply already behaves (D228). Spam and Trash's buttons do the same.
+- **Why not a fixed bar.** Under a short email the buttons belong with the text; a bar fixed to the window's foot would sit far from it and take room from every message.
+- **An open reply** has the foot to itself; the row returns when it closes.
+- **What moves with it.** A refused change shows its line with the docked buttons. Draft chips stand above them. Asking for a thread summary, which opens at the end, now scrolls to it.
+- **Walkthrough test.** It clicked Done within a double click of Delay, which share one spot. It now waits that long, as a person's second click would.
+- **Verification.** `gui-mail-selection` scrolls a long thread from top to end and checks the buttons are whole in view throughout; frames checked in Graphite, Paper and Terminal. Not checked: Windows and Linux.
+
+Mail UI171. No engine, schema, fixture or protocol change.

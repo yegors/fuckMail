@@ -17,6 +17,7 @@ Notable changes to fuckMail. There are no tagged releases yet; everything is unr
 - Closing the event editor with `Esc` or ✕ asks before discarding what you've typed. It used to drop it.
 - An event you can't change right now says why: read-only calendar access, or paused sync.
 - An event's overlap warning no longer counts events you declined.
+- The buttons under a conversation (Reply, Forward, Delay or Done) always show. In a long email they stay at the bottom of the window, and settle into place at the end.
 
 ## 2026-12-09
 

@@ -1388,6 +1388,56 @@ class MailSelectionTest {
             find(window->contentItem(),"conversationList")->forceActiveFocus();
             settle(100);
         }
+        {
+            // The buttons under a long thread stand at the reader's foot while
+            // their place is out of view, and settle into it at the thread's end.
+            // FM_FOOTER_CAPTURE=<dir> keeps frames for visual checks.
+            auto *reader=find(window->contentItem(),"reader"), *actions=find(window->contentItem(),"conversationActionsRow"); require(reader && actions,"reader and its buttons");
+            auto settle=[&](int ms){layout.restart();while(layout.elapsed()<ms)QCoreApplication::processEvents(QEventLoop::AllEvents,5);};
+            const auto shots=qEnvironmentVariable("FM_FOOTER_CAPTURE");
+            auto shot=[&](const QString &name){ if(!shots.isEmpty()) require(QDir().mkpath(shots) && window->grabWindow().save(shots+"/"+name+".png"),"reader frame saved"); };
+            auto foot=[&]{return actions->mapToItem(reader,QPointF(0,actions->height())).y();};
+            const auto thread=h.backend.m_conversation;
+            const int windowHeight=window->height(); window->setHeight(640);
+            auto longer=thread; auto messages=longer["messages"].toList(); auto last=messages.last().toMap();
+            last["text"]=QString("A long message that runs well past the reader.\n").repeated(60); messages.last()=last; longer["messages"]=messages;
+            h.backend.m_conversation=longer; emit h.backend.conversationChanged(); settle(150);
+            const auto height=reader->property("contentHeight").toDouble(), bottom=height-reader->height();
+            require(bottom>400,"the thread runs well past the reader");
+            for (double y=0; y<=bottom+.5; y+=y<bottom-120 ? 37 : 3) {
+                reader->setProperty("contentY",qMin(y,bottom)); settle(4);
+                const bool docked=actions->property("docked").toBool();
+                if (foot()>reader->height()-11 || (docked && qAbs(foot()-(reader->height()-12))>=1)) qWarning()<<"buttons at contentY"<<y<<"end"<<foot()<<"of"<<reader->height()<<docked;
+                require(foot()<=reader->height()-11,"the buttons show wherever the thread is scrolled");
+                require(!docked || qAbs(foot()-(reader->height()-12))<1,"out of place they stand 12px above the reader's bottom");
+                require(qAbs(reader->property("contentHeight").toDouble()-height)<.5,"docking never changes the thread's length");
+            }
+            reader->setProperty("contentY",bottom); settle(20);
+            require(!actions->property("docked").toBool(),"at the end of the thread they rest in their place"); shot("thread-end");
+            reader->setProperty("contentY",0); settle(20); require(actions->property("docked").toBool(),"back at the top they stand at the foot");
+            for (const auto theme : {"graphite","paper","terminal"}) { QMetaObject::invokeMethod(window,"present",Q_ARG(QVariant,QString(theme)),Q_ARG(QVariant,QString("default"))); settle(60); shot(QString("docked-")+theme); }
+            QMetaObject::invokeMethod(window,"present",Q_ARG(QVariant,QString("graphite")),Q_ARG(QVariant,QString("default")));
+            if (auto *chips=find(window->contentItem(),"draftChips"); chips && chips->isVisible()) {
+                settle(200); require(chips->mapToScene(QPointF(0,chips->height())).y()<=actions->mapToScene(QPointF(0,13)).y()+1,"draft chips stand above the docked buttons");
+            }
+            // A refusal shows under the docked buttons, not only at the thread's end.
+            const auto key=qMakePair(h.backend.m_account,h.backend.m_selected);
+            h.backend.m_mailDelivery[key]={{"state","failed"}}; emit h.backend.mailDeliveryChanged(); settle(20);
+            auto *note=find(window->contentItem(),"conversationActionsRowNote");
+            require(note && note->isVisible() && note->property("text").toString().startsWith("Google did not accept this change")
+                && note->mapToItem(reader,QPointF(0,note->height())).y()<=reader->height()-11,"a refusal shows with the docked buttons"); shot("docked-refused");
+            h.backend.m_mailDelivery.remove(key); emit h.backend.mailDeliveryChanged(); settle(20);
+            require(!note->isVisible(),"the line goes with the refusal");
+            // They work there, and give way to an open reply.
+            click(window,find(window->contentItem(),"replyButton"),Qt::LeftButton);
+            auto *panel=find(window->contentItem(),"replyPanel"); await([&]{return mail->property("replyOpen").toBool() && (panel=find(window->contentItem(),"replyPanel"));},"a docked Reply opens the reply");
+            auto *reveal=window->findChild<QObject*>("replyReveal"); await([&]{return !reveal->property("running").toBool();},"the reply comes into view");
+            require(!actions->property("docked").toBool(),"an open reply has the reader's foot to itself"); shot("docked-reply-open");
+            QMetaObject::invokeMethod(mail,"setReplyOpen",Q_ARG(QVariant,false)); reader->setProperty("contentY",0); settle(20);
+            require(actions->property("docked").toBool(),"closing it brings the buttons back");
+            h.backend.m_conversation=thread; emit h.backend.conversationChanged(); window->setHeight(windowHeight);
+            find(window->contentItem(),"conversationList")->forceActiveFocus(); settle(100);
+        }
         auto popup=[&]()->QObject* {for(auto object:window->findChildren<QObject *>("senderCard"))if(object->property("opened").toBool())return object;return nullptr;};
         auto move=[&](const QPointF &p) {QMouseEvent event(QEvent::MouseMove,p,window->mapToGlobal(p.toPoint()),Qt::NoButton,Qt::NoButton,Qt::NoModifier);QCoreApplication::sendEvent(window,&event);};
         require(!find(window->contentItem(),"participantAvatar_self"),"thread summary lists the other people, not the user");
@@ -1490,6 +1540,8 @@ class MailSelectionTest {
             require(params["task"]=="thread" && params["conversation_id"]=="a" && !params.contains("message_id"),"it asks for the whole conversation, not one message");
             auto *box=find(window->contentItem(),"threadSummary");
             await([&]{return box && box->isVisible();},"the thread summary box shows while it works");
+            auto *view=find(window->contentItem(),"reader");
+            await([&]{return box->mapToItem(view,QPointF(0,0)).y()<view->height()-20;},"the reader scrolls to a summary just asked for");
             QMetaObject::invokeMethod(box,"cancelRequested");
             await([&]{return h.methods.contains("assist_cancel");},"closing the work cancels the job");
             QMetaObject::invokeMethod(mail,"showThreadSummary",Q_ARG(QVariant,false));

@@ -3,6 +3,7 @@
 // known demo messages, and checks read-on-open, request ordering and scrolling.
 #include "GuiMailNavigationSelfTest.h"
 #include <QGuiApplication>
+#include <QStyleHints>
 #include <QCoreApplication>
 #include <QDebug>
 #include <QDir>
@@ -823,6 +824,7 @@ void GuiMailNavigationSelfTest::step() {
             finish("Native Unhold did not clear only the two original held members."); return;
         }
         if (!click("delayConversationButton")) return;
+        m_sinceDelay.start();
         m_stage=32; break;
     case 32:
         if (m_backend.mutationInFlight() || m_backend.loading()) return;
@@ -858,6 +860,8 @@ void GuiMailNavigationSelfTest::step() {
         if (m_backend.selectedId()!=m_arrivalThread || draftFields(QJsonObject::fromVariantMap(m_backend.draft()))!=m_arrivalDraft) {
             finish("Native Delay or account readback changed the selected reader or authored draft."); return;
         }
+        // Done takes Delay's place, so a click this soon could be the rest of a double click.
+        if (m_sinceDelay.elapsed()<=QGuiApplication::styleHints()->mouseDoubleClickInterval()) return;
         m_arrivalDoneArmed=true;
         if (!click("doneConversationButton")) { m_arrivalDoneArmed=false; return; }
         m_stage=35; break;

@@ -5,6 +5,7 @@
 #include <QProcess>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QElapsedTimer>
 #include <QTimer>
 #include <functional>
 
@@ -64,6 +65,7 @@ private:
     bool m_obsoleteCanceled = false, m_obsoleteSent = false, m_finalReceived = false, m_finalOk = false;
     QProcess m_arrivalCli;
     QTimer m_arrivalCliTimeout;
+    QElapsedTimer m_sinceDelay;
     QString m_arrivalReportPath, m_arrivalAccount, m_arrivalThread, m_arrivalId;
     QJsonArray m_arrivalOriginalIds;
     QJsonObject m_arrivalDraft, m_arrivalReceipt, m_arrivalExpectedCounts;

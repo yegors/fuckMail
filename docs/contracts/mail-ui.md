@@ -1,5 +1,18 @@
 # Mail UI, reader and human composer
 
+## D234 — the buttons under a thread always show (Mail UI171)
+
+Adds to Mail UI168 and Mail UI165's reader actions.
+
+- **Docking.** `ReaderFooter` holds the reply, Delay/Done and summary buttons, and Spam and Trash's. While its place ends less than 12 px above the reader's bottom, or below it, it stands there instead, its foot 12 px above the bottom. It is opaque in the reader's colour and spans the reader, with a hairline 12 px above the buttons; both ease in over the first 16 px. It takes clicks and hover from the messages underneath; the wheel still scrolls the thread. Its place keeps its height, so the thread's length never changes.
+- **Reply open.** It never docks while a reply is open: the reply stands there.
+- **Note.** The reader's note (a refusal, a cached copy) shows under the docked buttons, which rise to make room. In its place the note keeps its reserved line.
+- **Draft chips** stand above the docked row.
+- **After Send** the reader shows the sent message whole above the row.
+- **Thread summary.** Asking for or showing the summary scrolls to it, and follows it as it is written, until the reader is scrolled by hand. It never scrolls up.
+
+Consumers: `MailView` (`ReaderFooter`, `revealThreadSummary`, sent reveal, draft chips); `gui-mail-selection`.
+
 ## D230 — the unfolded quote stays put and follows the reading format (Mail UI170)
 
 Changes Mail UI169.
