@@ -2,6 +2,10 @@
 
 Notable changes to fuckMail. There are no tagged releases yet; everything is unreleased.
 
+## 2026-12-22
+
+- Security updates to the libraries that clean the HTML you write, build outgoing mail, and read web addresses and JSON.
+
 ## 2026-12-09
 
 - Unfolding a reply's quote with "···" no longer scrolls what you've written out of view.
