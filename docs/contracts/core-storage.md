@@ -1,5 +1,12 @@
 # Core and storage
 
+## D235 — an unwritten reply answers the newest message (Core111)
+
+- A conversation's legacy reply that was never saved (`draft_get` or a first `draft_save` with `conversation_id` and no `source_message_id`) takes its source from `Store::reply_source`: the newest message that isn't a forward the account sent (`sent`, subject starting "Fwd:" or "Fw:", any case), or the newest of all when there is no other. It used to take the newest message from someone else.
+- A saved reply keeps its source. A named `source_message_id` is used as given.
+
+Consumers: Mail UI172, `fm draft` by conversation. No schema, fixture or protocol-version change.
+
 ## D230 — a reply quotes the way its original is read (Core110)
 
 Changes Core109's quote format; what is quoted and when is unchanged.

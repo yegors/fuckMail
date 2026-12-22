@@ -464,7 +464,7 @@ impl Store {
                         .and_then(id)
                 })
                 .transpose()?;
-            let message:Option<(String,String,String,String)>=self.db.query_row("SELECT id,source_hash,sender_email,recipient FROM messages WHERE account=?1 AND conversation_id=?2 AND (?4 IS NULL OR id=?4) ORDER BY (sender_email<>?3) DESC,julianday(sent_at) DESC,id DESC LIMIT 1",params![account,selected,from,source],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?;
+            let message = self.reply_source(account, selected, source)?;
             if source.is_some() && message.is_none() {
                 return Err(err(
                     "not_found",

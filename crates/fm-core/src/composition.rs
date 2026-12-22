@@ -790,6 +790,30 @@ impl Store {
             [account],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?)
     }
 
+    /// The message a reply to conversation `cid` answers: `wanted` when given,
+    /// otherwise the newest one that isn't a forward the account sent (the
+    /// newest of all if there is none). The thread's Reply buttons choose the
+    /// same way (`MailBackend::threadReplySource`). Returns its ID, source
+    /// hash, sender and recipient.
+    pub(crate) fn reply_source(
+        &self,
+        account: &str,
+        cid: &str,
+        wanted: Option<&str>,
+    ) -> Result<Option<(String, String, String, String)>> {
+        Ok(self
+            .db
+            .query_row(
+                "SELECT id,source_hash,sender_email,recipient FROM messages
+                 WHERE account=?1 AND conversation_id=?2 AND (?3 IS NULL OR id=?3)
+                 ORDER BY (sent=1 AND (replace(subject,' ','') LIKE 'fwd:%' OR replace(subject,' ','') LIKE 'fw:%')),
+                          julianday(sent_at) DESC,id DESC LIMIT 1",
+                params![account, cid, wanted],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()?)
+    }
+
     fn legacy_routing(
         &self,
         account: &str,
@@ -799,8 +823,7 @@ impl Store {
     }
 
     /// Builds a legacy reply's routing: from `source_message` when given,
-    /// otherwise from the newest message someone else sent in the
-    /// conversation (the account's own newest message if there is none).
+    /// otherwise from the conversation's [`reply_source`](Self::reply_source).
     /// Returns the source message ID, its source hash, the routing and the
     /// quoted body.
     ///
@@ -828,9 +851,7 @@ impl Store {
                 .query_row("SELECT email FROM accounts WHERE id=?1", [account], |r| {
                     r.get(0)
                 })?;
-        let message:Option<(String,String,String,String)>=self.db.query_row(
-            "SELECT id,source_hash,sender_email,recipient FROM messages WHERE account=?1 AND conversation_id=?2 AND (?4 IS NULL OR id=?4) ORDER BY (sender_email<>?3) DESC,julianday(sent_at) DESC,id DESC LIMIT 1",
-            params![account,cid,from,source_message],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?;
+        let message = self.reply_source(account, cid, source_message)?;
         if message.is_none() && source_message.is_some() {
             return Err(err(
                 "not_found",

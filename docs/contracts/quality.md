@@ -1,5 +1,12 @@
 # Quality, performance and release acceptance
 
+## D235 — Reply all checks (Quality108)
+
+Core111, Mail UI172; no schema, fixture or protocol change.
+
+- `fm-core` `unwritten_reply_answers_the_newest_message_that_is_not_a_sent_forward`: the reply's source moves to your own later message and offers Reply all for its Cc, passes over forwards you sent, and moves to someone else's forward; the first save keeps that source.
+- `gui-mail-selection` (`replyAllFollowsYourMessage`): with a leftover draft that answers an earlier message and says the opposite, Reply all shows first and filled when your last message has someone on Cc, answers that message, and is absent when it has nobody else.
+
 ## D230 — quote format and unfolding checks (Quality107)
 
 Core110, Mail UI170, CLI70; no schema, fixture or protocol change.

@@ -1254,24 +1254,25 @@ Item {
     }
     // The kind of message being written under this thread, if any.
     readonly property string composingMode: replyOpen && members.length > 0 ? (backend.draft.mode || "reply") : ""
-    // Reply all shows while the thread's reply offers it; writing a forward,
-    // whose draft cannot say, does not hide it. Before any reply is begun,
-    // the recipients of the message a reply would answer decide.
-    property var replyAllThreads: ({})
+    // Reply all shows when the message a reply answers has others on it: the
+    // one being answered while a reply or forward is open, else the one Reply
+    // would answer. A draft speaks only for the message it answers, so one
+    // left from earlier in the thread doesn't hide people added since. Without
+    // its draft, the message's recipients decide.
+    property var replyAllSources: ({})
     readonly property bool replyAllAvailable: {
-        const mode = backend.draft.mode || "reply", known = replyAllThreads[backend.account + "/" + backend.selectedId]
-        if (backend.draft.reply_all_available !== undefined && (mode === "reply" || mode === "reply_all")) return backend.draft.reply_all_available === true
-        if (known !== undefined) return known === true
-        const source = backend.replySource || latest.id
+        const source = composingMode && backend.draft.source_message_id || backend.replySource || latest.id
+        const known = replyAllSources[backend.account + "/" + source]
+        if (known !== undefined) return known
         const message = members.find(function(member) { return member.id === source })
         return !!message && replyAllFor(message)
     }
     // With others on the thread, Reply all is the reply offered first.
     readonly property bool replyAllFirst: replyAllAvailable && backend.folder !== "sent"
     function noteReplyAll() {
-        const mode = backend.draft.mode || "reply", key = backend.account + "/" + backend.selectedId
-        if (backend.draft.reply_all_available === undefined || (mode !== "reply" && mode !== "reply_all") || replyAllThreads[key] === (backend.draft.reply_all_available === true)) return
-        const next = Object.assign({}, replyAllThreads); next[key] = backend.draft.reply_all_available === true; replyAllThreads = next
+        const draft = backend.draft, mode = draft.mode || "reply", key = backend.account + "/" + draft.source_message_id, offered = draft.reply_all_available === true
+        if (!draft.source_message_id || draft.source_unavailable || draft.reply_all_available === undefined || (mode !== "reply" && mode !== "reply_all") || replyAllSources[key] === offered) return
+        const next = Object.assign({}, replyAllSources); next[key] = offered; replyAllSources = next
     }
     // Reply, Reply all and Forward stay under the thread while one is being
     // written. The one being written brings it into view; another turns it

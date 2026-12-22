@@ -18,6 +18,7 @@ Notable changes to fuckMail. There are no tagged releases yet; everything is unr
 - An event you can't change right now says why: read-only calendar access, or paused sync.
 - An event's overlap warning no longer counts events you declined.
 - The buttons under a conversation (Reply, Forward, Delay or Done) always show. In a long email they stay at the bottom of the window, and settle into place at the end.
+- **Reply all** is offered when the last message is your own and has others on Cc. It was missing, so Reply left out people you had just added. Reply also answers that last message now, not the one before it.
 
 ## 2026-12-09
 

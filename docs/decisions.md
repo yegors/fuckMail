@@ -2832,3 +2832,15 @@ The founder found the row of buttons under a long email out of reach without scr
 - **Verification.** `gui-mail-selection` scrolls a long thread from top to end and checks the buttons are whole in view throughout; frames checked in Graphite, Paper and Terminal. Not checked: Windows and Linux.
 
 Mail UI171. No engine, schema, fixture or protocol change.
+
+## D235 — Reply all follows the newest message (2026-12-22T23:44:35Z)
+
+The founder answered someone and copied a third person in. The thread then offered Reply alone, which left that person out, while the message's own … menu offered Reply all.
+
+- **Found.** Opening a thread loads its unwritten reply, which answered the newest message from someone else. The Reply all button believed that reply, so people added in the founder's own later message didn't count. Reply also answered the earlier message, where Reply all and Forward answer the newest (D185). A reply already sent from the thread misled the button the same way.
+- **Change, engine.** The unwritten reply answers the message D185 names: the newest that isn't a forward you sent.
+- **Change, button.** A draft speaks only for the message it answers. For any other, the message's To and Cc decide, as in its … menu.
+- **Unchanged.** Reply still goes to the people on To, and Reply all adds Cc. A reply already saved keeps the message it answers.
+- **Verification.** On macOS: the engine test and the reader test each cover a thread whose last message is yours, with and without someone on Cc. Not checked: Windows, Linux and a live account.
+
+Core111, Mail UI172, Quality108. No schema, fixture or protocol change.

@@ -1,5 +1,15 @@
 # Mail UI, reader and human composer
 
+## D235 — Reply all follows the newest message (Mail UI172)
+
+Replaces Mail UI165's rule for when the thread's Reply all button shows. Its order, fill and key, and each message's … menu, are unchanged.
+
+- **Which message.** While a reply or forward is open, the one it answers (`draft.source_message_id`); otherwise the one Reply would answer (`backend.replySource`).
+- **Who is on it.** What a reply or reply-all draft of that same message said (`reply_all_available`), unless its source was unavailable; otherwise the message's own To and Cc. A draft that answers another message says nothing.
+- **Reply** opens the thread's unwritten reply, which answers the same message (Core111).
+
+Consumers: `MailView` (`replyAllAvailable`, `replyAllSources`); `gui-mail-selection`.
+
 ## D234 — the buttons under a thread always show (Mail UI171)
 
 Adds to Mail UI168 and Mail UI165's reader actions.

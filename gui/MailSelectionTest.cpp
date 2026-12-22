@@ -2973,6 +2973,44 @@ public:
         press("contextReply"); created(5,"reply","a-forward","the forward's own Reply answers the forward");
         qInfo()<<"Thread actions skip a sent forward, and each message's menu answers that message.";
     }
+    // Reply all follows the message a reply would answer. A draft left from
+    // answering an earlier one says nothing about people added, or left out,
+    // in your own message since.
+    static void replyAllFollowsYourMessage() {
+        const auto people=[](const QString &label, const QStringList &emails){ QJsonArray list; for (const auto &email : emails) list.append(QJsonObject{{"name",email.section('@',0,0)},{"email",email}}); return QJsonObject{{"label",label},{"people",list}}; };
+        for (const bool added : {true,false}) {
+            Harness h;
+            h.laterMessages={QJsonObject{{"id","a-own"},{"unread",false},{"starred",false},{"sender_name","You"},{"sender_email","test@example.test"},{"subject","Re: Labeled message a"},
+                {"sent_at","2026-09-15T10:00:00Z"},{"text","I'll call after five."},{"source_available",true},{"source_version",QString(64,'b')},{"sent",true}}};
+            const auto cc=people("Cc",{"duncan@example.test"});
+            h.sourceMetadata["a-original"]=added ? QJsonArray{people("To",{"test@example.test"})} : QJsonArray{people("To",{"test@example.test"}),cc};
+            h.sourceMetadata["a-own"]=added ? QJsonArray{people("To",{"sender@example.test"}),cc} : QJsonArray{people("To",{"sender@example.test"})};
+            h.drafts["a"] = {{"account","personal"},{"draft_id","a"},{"conversation_id","a"},{"mode","reply"},{"source_message_id","a-original"},{"legacy_reply",true},{"reply_all_available",!added},
+                {"revision",0},{"discarded",false},{"body",""},{"subject","Re: Labeled message a"},{"to_recipients",QJsonArray{QJsonObject{{"email","sender@example.test"},{"name","Sender"}}}},
+                {"cc_recipients",QJsonArray{}},{"bcc_recipients",QJsonArray{}},{"attachment_ids",QJsonArray{}},{"attachments",QJsonArray{}}};
+            QTemporaryDir copy; copyModule(copy);
+            QQmlApplicationEngine qml; FmIconItem::registerType();
+            qml.addImportPath(copy.path()); qml.rootContext()->setContextProperty("backend",&h.backend);
+            qml.loadData("import QtQuick\nimport QtQuick.Controls\nimport SelectionTest 1.0\nApplicationWindow { visible:true; color:Theme.canvas; width:1280; height:800; property bool singleKeysAllowed:true; property bool searchPopupOpen:false; MailView { anchors.fill:parent } }",QUrl::fromLocalFile(copy.filePath("ReplyAll.qml")));
+            require(!qml.rootObjects().isEmpty(),"reply-all MailView loads");
+            auto *window=qobject_cast<QQuickWindow *>(qml.rootObjects().first());
+            await([&]{return window->isExposed();},"reply-all window exposed");
+            auto *mail=find(window->contentItem(),"mailWorkspace"); require(mail,"mail view");
+            const auto shown=[&](const QString &name){ auto *item=find(window->contentItem(),name); return item && item->isVisible(); };
+            h.backend.m_folder="inbox"; h.backend.loadConversations();
+            await([&]{return !h.backend.m_loading && h.backend.conversations().size()==3;},"Inbox loads");
+            h.backend.selectConversation("a");
+            await([&]{return h.backend.m_conversation.value("messages").toList().size()==2 && h.backend.m_draft.value("source_message_id")=="a-original";},"the thread and the reply to its first message load");
+            await([&]{return shown("replyButton") && shown("replyAllButton")==added && find(window->contentItem(),"replyAllButton")->property("prominent").toBool()
+                && find(window->contentItem(),"replyButton")->property("prominent").toBool()!=added;},added ? "someone on Cc of your last message puts Reply all first" : "with nobody else on your last message Reply stands alone");
+            require(mail->property("replyAllAvailable").toBool()==added,"the Reply all key follows the button");
+            if (!added) continue;
+            require(QMetaObject::invokeMethod(find(window->contentItem(),"replyAllButton"),"clicked"),"Reply all");
+            await([&]{return h.creations.size()==1 && !h.backend.m_resolvingDraft;},"Reply all starts a draft");
+            require(h.creations.last()["mode"]=="reply_all" && h.creations.last()["source_message_id"]=="a-own","Reply all answers your last message");
+        }
+        qInfo()<<"Reply all follows the people on your own last message.";
+    }
     // The reader's subject, a sender's name and address, and a summary select
     // with the mouse and copy with the copy key and the text menu.
     // OpenPGP in the list and the reader: an encrypted row reads "Encrypted
@@ -3700,6 +3738,6 @@ public:
         require(boundary.of("2026-11-01T03:59:59Z")=="done:2026-10" && boundary.of("2026-11-01T04:00:00Z")=="done:today"
             && boundary.of("2026-11-02T04:59:59Z")=="done:today" && boundary.of("2026-11-02T05:00:00Z")=="done:week", "Today follows local midnight across the 25-hour daylight-saving day");
     }
-    static void run(){protectedMail();encryptedReply();keyFromMail();longThreadOpensAtUnread();reviewLeavesWhileOpen();readMovesWithoutLists();explicitActionsFold();motionControls();scopedRefreshes();readerMemorySharing();photoFillsCircle();forwardLayout();pagingKeepsLength();refreshedRowMoves();refreshedInboxCards();headerCopies();replyAfterDiscard();replySources();actionsDuringRead();mutations();danglingViewReference();undoActions();remoteMail();controls();reviewTransitions();monthToggles();monthFoldFrames();listGeometry();longBodyPaints();searchReader();oneLineRows();searchOpensMonths();doneGroups();engineDrop();accountControls();qInfo()<<"Inbox scope, immutable bulk targets, native navigation/layout and account backlog controls pass.";}
+    static void run(){protectedMail();encryptedReply();keyFromMail();longThreadOpensAtUnread();reviewLeavesWhileOpen();readMovesWithoutLists();explicitActionsFold();motionControls();scopedRefreshes();readerMemorySharing();photoFillsCircle();forwardLayout();pagingKeepsLength();refreshedRowMoves();refreshedInboxCards();headerCopies();replyAfterDiscard();replySources();replyAllFollowsYourMessage();actionsDuringRead();mutations();danglingViewReference();undoActions();remoteMail();controls();reviewTransitions();monthToggles();monthFoldFrames();listGeometry();longBodyPaints();searchReader();oneLineRows();searchOpensMonths();doneGroups();engineDrop();accountControls();qInfo()<<"Inbox scope, immutable bulk targets, native navigation/layout and account backlog controls pass.";}
 };
 int main(int argc,char **argv){QGuiApplication app(argc,argv);QQuickStyle::setStyle("Basic");for(const auto *font:{"Geist-Regular.ttf","Geist-Medium.ttf","Geist-SemiBold.ttf"}) require(QFontDatabase::addApplicationFont(QString(FM_GUI_SOURCE_DIR)+"/fonts/"+font)>=0,"bundled font loads");QGuiApplication::setFont(QFont("Geist",10));if(app.arguments().contains("--gpu")) { MailSelectionTest::photoFillsCircle(true); MailSelectionTest::folderSwitchSpeed(); MailSelectionTest::monthFoldFrames(); MailSelectionTest::listGeometry(); MailSelectionTest::longBodyPaints(); } else if(app.arguments().contains("--memory-check")) MailSelectionTest::memoryChecks(); else if(app.arguments().contains("--refresh-check")) MailSelectionTest::refreshChecks(); else MailSelectionTest::run();return 0;}

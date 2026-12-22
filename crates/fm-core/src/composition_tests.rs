@@ -89,6 +89,81 @@ pub(crate) fn ingest_for_account(
         .unwrap()
 }
 
+/// A thread's unwritten reply answers its newest message, the account's own
+/// included, so people added in it are offered Reply all. A forward the
+/// account sent is passed over.
+#[test]
+fn unwritten_reply_answers_the_newest_message_that_is_not_a_sent_forward() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path()).unwrap();
+    let letter = |remote: &str, minute: u8, from: &str, to: &str, cc: &str, subject: &str| {
+        format!("From: {from}\r\nTo: {to}\r\n{cc}Subject: {subject}\r\nDate: Fri, 11 Sep 2026 15:{minute:02}:00 +0000\r\nMessage-ID: <{remote}@fixture.example>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nText of {remote}.\r\n").into_bytes()
+    };
+    let own = "you@windscribe.example";
+    let mark_sent = |store: &Store, mid: &str| {
+        store
+            .db
+            .execute(
+                "UPDATE messages SET sent=1 WHERE account=?1 AND id=?2",
+                params![ACCOUNT, mid],
+            )
+            .unwrap();
+    };
+    let (cid, received) = ingest(
+        &mut store,
+        "received",
+        letter("received", 0, "dana@fixture.example", own, "", "Plan"),
+    );
+    let reply = |store: &mut Store| call(store, "draft_get", json!({"conversation_id":cid}));
+    let first = reply(&mut store);
+    assert_eq!(first["source_message_id"], received);
+    assert_eq!(first["reply_all_available"], false);
+
+    let (_, answer) = ingest(
+        &mut store,
+        "answer",
+        letter(
+            "answer",
+            1,
+            own,
+            "dana@fixture.example",
+            "Cc: bob@fixture.example\r\n",
+            "Re: Plan",
+        ),
+    );
+    mark_sent(&store, &answer);
+    let second = reply(&mut store);
+    assert_eq!(second["source_message_id"], answer);
+    assert_eq!(emails(&second["to_recipients"]), ["dana@fixture.example"]);
+    assert_eq!(second["reply_all_available"], true);
+
+    for (minute, subject) in [(2, "Fwd: Plan"), (3, "FW : Plan")] {
+        let remote = format!("forward-{minute}");
+        let (_, forward) = ingest(
+            &mut store,
+            &remote,
+            letter(&remote, minute, own, "eve@fixture.example", "", subject),
+        );
+        mark_sent(&store, &forward);
+        assert_eq!(reply(&mut store)["source_message_id"], answer, "{subject}");
+    }
+    // Someone else's forward is a message like any other.
+    let (_, theirs) = ingest(
+        &mut store,
+        "theirs",
+        letter("theirs", 4, "dana@fixture.example", own, "", "Fwd: Plan"),
+    );
+    assert_eq!(reply(&mut store)["source_message_id"], theirs);
+
+    // The first save, prepared off the store, keeps to the same message.
+    let saved = call(
+        &mut store,
+        "draft_save",
+        json!({"conversation_id":cid,"expected_revision":0,"request_id":"first-words","body":"Words"}),
+    );
+    assert_eq!(saved["source_message_id"], theirs);
+}
+
 #[test]
 fn composition_new_draft_capture_and_restart_never_manufacture_received_mail() {
     let dir = tempfile::tempdir().unwrap();
