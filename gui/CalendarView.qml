@@ -60,8 +60,9 @@ Item {
     readonly property var mailActivity: backend.calendarMailActivity || ({state: "unavailable"})
     // Ready counts by date, shared by every day badge.
     readonly property var mailDays: {
-        if (mailActivity.state !== "ready") return ({})
+        // Kept while other dates load, so scrolling does not blank them.
         if (mailActivity.by_date) return mailActivity.by_date
+        if (mailActivity.state !== "ready") return ({})
         const days = {}
         for (const row of mailActivity.days || []) days[row.date] = row
         return days
@@ -70,7 +71,7 @@ Item {
         if (backend.setCalendarMailActivityContext !== undefined)
             backend.setCalendarMailActivityContext(visible && backend.calendarView !== "agenda", false)
     }
-    Component.onCompleted: { updateMailActivityContext(); travelView = backend.calendarView; travelDate = backend.calendarDate }
+    Component.onCompleted: { updateMailActivityContext(); travelView = backend.calendarView; travelFrom = backend.calendarFrom }
     readonly property var previewRows: { backend.calendarDate; backend.calendarView; backend.preferences; return editor.opened ? backend.calendarPreview(editor.preview) : [] }
     function editingEvent(event) { return editor.opened && editor.preview.eventId === event.event_id && editor.preview.account === event.account && editor.preview.calendar_id === event.calendar_id }
     function prepareSearch() {
@@ -103,13 +104,9 @@ Item {
     property real laidOutHourHeight: 24
     property real laidOutGridHeight: -1
     property bool restoringGridPosition: false
-    property int monthCount: {
-        let selected = new Date(backend.calendarDate + "T12:00:00")
-        let end = new Date(selected.getFullYear(), selected.getMonth() + 1, 0, 12)
-        return Math.ceil((Math.round((end - dateAt(0)) / 86400000) + 1) / 7) * 7
-    }
-    readonly property bool popupOpen: editor.visible || details.visible || details.viewOpen || operationHistory.visible || datePicker.visible || moreMenu.visible || allDayOverflow.visible
-    property bool shortcutsEnabled: visible && (!backend.reminders || backend.reminders.length === 0) && !editingField() && !popupOpen
+    readonly property int monthCount: backend.calendarMonthRows * 7
+    readonly property bool popupOpen: editor.visible || details.visible || details.viewOpen || operationHistory.visible || datePicker.visible || moreMenu.visible || allDayOverflow.visible || moveDialog.visible
+    property bool shortcutsEnabled: visible && (!backend.reminders || backend.reminders.length === 0) && !editingField() && !popupOpen && !draggingEvent
     function editingField() {
         let item = Window.window ? Window.window.activeFocusItem : null
         while (item) { if (item.blocksWorkspaceShortcuts || (item.cursorPosition !== undefined && item.text !== undefined)) return true; item = item.parent }
@@ -242,14 +239,113 @@ Item {
         if (block) block.forceActiveFocus()
         showEvent(match, block)
     }
-    function createEvent() { if (editor.opened) { editor.contentItem.forceActiveFocus(); return } editor.editEvent = ({}); editor.openForDate(backend.calendarDate) }
+    function createEventOn(date) { if (editor.opened) { editor.contentItem.forceActiveFocus(); return } editor.editEvent = ({}); editor.openForDate(date) }
+    function createEvent() { createEventOn(backend.calendarDate) }
     function createAt(index, hour, endHour) {
         if (!backend.connected || !backend.calendarSources.some(function(s) { return s.writable })) return
         if (editor.opened && (editor.editEvent.event_id || editor.saving || editor.unknownOutcome || editor.staleRevision)) { editor.contentItem.forceActiveFocus(); return }
         if (!editor.opened) { editor.editEvent = ({}); editor.openForDate(isoAt(index)) }
         editor.setSlotRange(isoAt(index), hour, endHour)
     }
-    function cancelRange() { rangeDrag = ({}) }
+    function cancelRange() { rangeDrag = ({}); cancelEventDrag() }
+    // Dragging an event moves it: to another time or day in Day and Week, to
+    // another day in Month and Week's all-day row. Dragging a block's foot
+    // changes its length. `eventDrag` holds the event as it was picked up and
+    // how far it has gone; it stays while the move dialog asks.
+    property var eventDrag: ({})
+    readonly property bool draggingEvent: eventDrag.event !== undefined
+    property point dragPoint: Qt.point(0, 0)
+    readonly property var dragRows: draggingEvent && eventDrag.mode !== "day" ? shiftedRows(eventDrag) : []
+    readonly property string dayTarget: draggingEvent && eventDrag.mode === "day" ? eventDrag.target : ""
+    function shiftedRows(drag) { return backend.calendarPreview(Object.assign({}, drag.event, backend.calendarShift(drag.event, drag.days, drag.start, drag.end))) }
+    function sameEvent(a, b) { return !!a && !!b && a.id === b.id && a.account === b.account && a.calendar_id === b.calendar_id }
+    function beingDragged(event) { return draggingEvent && sameEvent(event, eventDrag.event) }
+    function movable(event) {
+        if (!event || !event.id || event.busy_only || !backend.calendarReady || !backend.connected || editor.visible || operationHistory.visible || moveDialog.visible) return false
+        // A move still inside its Undo time can be adjusted; one being sent cannot.
+        if (event.move_pending ? !event.move_adjustable : !event.can_edit && event.can_resolve_occurrence !== true && !((event.recurring_scopes || {}).edit || []).length) return false
+        if (!backend.calendarSources.some(function(s) { return s.account === event.account && s.calendar_id === event.calendar_id && s.writable })) return false
+        return backend.syntheticProfile || (backend.accountCapability(event.account, "calendar_write") && backend.googleSyncState(event.account).active === true)
+    }
+    // Only the block that holds the event's end can be resized.
+    function endsHere(event) { return !event.multi_day || event.start_hour + event.duration_hours < 24 || Math.round(event.duration_hours * 60) === event.duration_minutes }
+    // Where the block really ends: a very short event is drawn taller than it is.
+    function endHour(event) { return event.start_hour + Math.min(event.duration_hours, event.duration_minutes === undefined ? 24 : event.duration_minutes / 60) }
+    function beginEventDrag(event, mode, from) {
+        if (draggingEvent || !movable(event)) return false
+        eventDrag = {event: event, mode: mode, from: from, target: from, days: 0, start: 0, end: 0, range: backend.calendarFrom, view: backend.calendarView}
+        return true
+    }
+    function setEventDrag(days, start, end, target) {
+        if (eventDrag.days === days && eventDrag.start === start && eventDrag.end === end && eventDrag.target === target) return
+        eventDrag = Object.assign({}, eventDrag, {days: days, start: start, end: end, target: target})
+    }
+    // Snaps to half hours, like drawing a new event. A nudge of less than a
+    // quarter hour keeps the time, so moving sideways never changes it.
+    function dragBlock(column, hours) {
+        const event = eventDrag.event
+        if (!event || moveDialog.visible) return
+        const snap = function(at, low, high) { return Math.abs(hours) < .25 ? at : Math.max(low, Math.min(high, Math.round((at + hours) * 2) / 2)) }
+        if (eventDrag.mode === "resize") {
+            const end = endHour(event), low = Math.floor(event.start_hour * 2) / 2 + .5
+            setEventDrag(0, 0, Math.round((snap(end, low, 24) - end) * 60), "")
+            return
+        }
+        // A block continued from the day before has no start here to snap.
+        const minutes = event.time_display === "Continued" ? Math.round(hours * 2) * 30 : Math.round((snap(event.start_hour, 0, 23.5) - event.start_hour) * 60)
+        setEventDrag(Math.max(0, Math.min(dayCount - 1, column)) - event.day_index, minutes, minutes, "")
+    }
+    function dragToDay(iso) {
+        if (!draggingEvent || moveDialog.visible) return
+        const days = iso ? Math.round((new Date(iso + "T12:00:00") - new Date(eventDrag.from + "T12:00:00")) / 86400000) : 0
+        setEventDrag(days, 0, 0, iso)
+    }
+    function dropEvent() {
+        const drag = eventDrag
+        if (!drag.event || moveDialog.visible) return
+        if (!drag.days && !drag.start && !drag.end) { cancelEventDrag(); return }
+        const shift = {days: drag.days, start: drag.start, end: drag.end}, row = shiftedRows(drag)[0] || drag.event
+        moveDialog.event = drag.event
+        if (moveDialog.needed && !drag.event.move_pending) { moveDialog.show(drag.event, shift, row.all_day ? row.start_display : row.start_display + " – " + row.end_display); return }
+        backend.moveCalendarEvent(drag.event, shift.days, shift.start, shift.end)
+        cancelEventDrag()
+    }
+    function cancelEventDrag() { if (moveDialog.visible) moveDialog.close(); if (draggingEvent) eventDrag = ({}) }
+    // The day under a point of the window, in Month or Week's all-day row.
+    function dayUnder(point) {
+        if (monthView) {
+            const at = monthGrid.mapFromItem(null, point.x, point.y), cell = monthGrid.childAt(at.x, at.y)
+            return cell && cell.day ? cell.day.iso : ""
+        }
+        const at = dayHeaderRow.mapFromItem(null, point.x, point.y)
+        return at.x >= 0 && at.x < dayHeaderRow.width ? isoAt(Math.floor(at.x / dayHeaderRow.width * dayCount)) : ""
+    }
+    // Picks up a Month row or an all-day chip once the pointer has really moved;
+    // a press and release still opens the event.
+    component DayDrag: DragHandler {
+        property var event: ({})
+        property string date: ""
+        target: null; dragThreshold: 6; acceptedButtons: Qt.LeftButton
+        // A lost pointer also ends the drag, and is reported just after; the drop waits for it.
+        onActiveChanged: if (active) { if (calendar.beginEventDrag(event, "day", date)) follow() } else Qt.callLater(calendar.dropEvent)
+        onCentroidChanged: if (active) follow()
+        onCanceled: calendar.cancelEventDrag()
+        Component.onDestruction: if (active) calendar.cancelEventDrag()
+        function follow() {
+            if (calendar.eventDrag.mode !== "day") return
+            calendar.dragPoint = calendar.mapFromItem(null, centroid.scenePosition.x, centroid.scenePosition.y)
+            calendar.dragToDay(calendar.dayUnder(centroid.scenePosition))
+        }
+    }
+    // Moving on, or a change to the event itself, ends a drag. The dialog
+    // checks the event again on its own.
+    function checkEventDrag() {
+        if (!draggingEvent || moveDialog.visible) return
+        const event = eventDrag.event
+        if (eventDrag.range !== backend.calendarFrom || eventDrag.view !== backend.calendarView
+            || !backend.events.some(function(e) { return calendar.sameEvent(e, event) && e.etag === event.etag && e.start === event.start && e.end === event.end })) cancelEventDrag()
+    }
+    Shortcut { sequence: "Escape"; enabled: calendar.draggingEvent && !moveDialog.visible; onActivated: calendar.cancelEventDrag() }
     function beginRange(index, y) {
         if (!backend.connected || !backend.calendarSources.some(function(s) { return s.writable }) || editor.opened) return false
         const start = Math.max(0, Math.min(23.5, Math.floor(y / hourHeight * 2) / 2))
@@ -276,8 +372,27 @@ Item {
     function dayTitle() {
         const offset = Math.round((new Date(backend.calendarDate + "T12:00:00") - new Date(backend.todayDate + "T12:00:00")) / 86400000)
         const relative = offset === 0 ? "Today" : offset === 1 ? "Tomorrow" : offset === -1 ? "Yesterday" : ""
-        return (relative ? relative + " · " : "") + Qt.formatDate(new Date(backend.calendarDate + "T12:00:00"), "dddd MMMM d yyyy")
+        return (relative ? relative + " · " : "") + Qt.formatDate(new Date(backend.calendarDate + "T12:00:00"), width < 1180 ? "ddd MMM d yyyy" : "dddd MMMM d yyyy")
     }
+    // The way back to now, named for the view: its day, week or month.
+    readonly property string todayLabel: backend.calendarView === "week" ? "This week" : monthView ? "This month" : "Today"
+    readonly property bool atToday: {
+        const today = backend.todayDate
+        if (backend.calendarView === "week") return today >= isoAt(0) && today <= isoAt(6)
+        if (monthView) return !backend.calendarScrolled && backend.calendarDate.slice(0, 7) === today.slice(0, 7)
+        return backend.calendarDate === today
+    }
+    // Already there, it still brings the current time (or the list's start) into view.
+    function goToday() {
+        backend.showCalendarToday()
+        if (backend.calendarView === "agenda") agenda.positionViewAtBeginning()
+        else Qt.callLater(revealNow)
+    }
+    function withKey(text, id) {
+        const key = ShortcutRegistry.sequence(id, backend.preferences)
+        return key ? text + " — " + ShortcutRegistry.label(key) : text
+    }
+    readonly property string stepName: monthView ? "month" : backend.calendarView === "week" ? "week" : backend.calendarView === "day" ? "day" : "six weeks"
     // Week: the range with the year on both ends. The event count and account are shown elsewhere.
     function subtitle() { return backend.calendarView === "week" ? Qt.formatDate(dateAt(0), "d MMMM yyyy") + " – " + Qt.formatDate(dateAt(6), "d MMMM yyyy") : "" }
     function conferenceLabel(url) {
@@ -332,7 +447,7 @@ Item {
         target: backend
         function onAccountChanged() { calendar.cancelRange() }
         function onConnectedChanged() { if (!backend.connected) calendar.cancelRange() }
-        function onEventsChanged() { if (calendar.rangeDrag.index !== undefined && (calendar.rangeDrag.from !== backend.calendarFrom || calendar.rangeDrag.view !== backend.calendarView)) calendar.cancelRange(); calendar.hoverSlot = ({}); calendar.updateMailActivityContext() }
+        function onEventsChanged() { if (calendar.rangeDrag.index !== undefined && (calendar.rangeDrag.from !== backend.calendarFrom || calendar.rangeDrag.view !== backend.calendarView)) calendar.cancelRange(); calendar.checkEventDrag(); calendar.hoverSlot = ({}); calendar.updateMailActivityContext() }
     }
     onHourHeightChanged: Qt.callLater(preserveGridPosition)
     // Moving to another day, week or month in the same view slides the new
@@ -340,18 +455,33 @@ Item {
     // glance. `travel` runs from ±1 to 0; a view change is a cut.
     property real travel: 0
     property string travelView: ""
-    property string travelDate: ""
-    readonly property string travelKey: backend.calendarView + "|" + backend.calendarDate
+    property string travelFrom: ""
+    readonly property string travelKey: backend.calendarView + "|" + backend.calendarFrom
     onTravelKeyChanged: {
-        if (visible && travelDate.length && backend.calendarView === travelView && backend.calendarDate !== travelDate && !Theme.reducedMotion) {
-            travel = backend.calendarDate > travelDate ? 1 : -1
+        if (visible && !scrollingWeeks && travelFrom.length && backend.calendarView === travelView && backend.calendarFrom !== travelFrom && !Theme.reducedMotion) {
+            travel = backend.calendarFrom > travelFrom ? 1 : -1
             travelIn.restart()
         }
-        travelView = backend.calendarView; travelDate = backend.calendarDate
+        travelView = backend.calendarView; travelFrom = backend.calendarFrom
     }
     NumberAnimation { id: travelIn; target: calendar; property: "travel"; to: 0; duration: Theme.glideMs; easing.type: Theme.enterEasing }
     readonly property real travelShift: travel * 18
     readonly property real travelFade: 1 - Math.abs(travel) * .7
+    // Month scrolls by whole weeks. The rows start where they were and glide
+    // one row up or down into place, so the eye can follow them.
+    property bool scrollingWeeks: false
+    property real weekSlide: 0
+    function scrollWeeks(weeks) {
+        const from = backend.calendarFrom
+        cancelRange()
+        scrollingWeeks = true; backend.scrollCalendarWeeks(weeks); scrollingWeeks = false
+        if (backend.calendarFrom === from) return
+        travelIn.stop(); travel = 0
+        if (Theme.reducedMotion) return
+        weekSlide = Math.max(-1, Math.min(1, weekSlide + weeks))
+        weekSlideIn.restart()
+    }
+    NumberAnimation { id: weekSlideIn; target: calendar; property: "weekSlide"; to: 0; duration: Theme.baseMs; easing.type: Theme.enterEasing }
     onVisibleChanged: { updateMailActivityContext(); if (visible) Qt.callLater(revealNow); if (!visible) { dayEventRequest = null; cancelRange(); details.close(); datePicker.close(); moreMenu.close(); allDayOverflow.close() } }
     Shortcut { sequence: ShortcutRegistry.sequence("day",backend.preferences); enabled: calendar.shortcutsEnabled; onActivated: backend.setCalendarView("day") }
     Shortcut { sequence: ShortcutRegistry.sequence("week",backend.preferences); enabled: calendar.shortcutsEnabled; onActivated: backend.setCalendarView("week") }
@@ -360,7 +490,10 @@ Item {
     Shortcut { sequence: ShortcutRegistry.sequence("newEv",backend.preferences); enabled: calendar.shortcutsEnabled; onActivated: calendar.createEvent() }
     Shortcut { sequence: ShortcutRegistry.sequence("back",backend.preferences); enabled: calendar.shortcutsEnabled; onActivated: backend.moveCalendar(-1) }
     Shortcut { sequence: ShortcutRegistry.sequence("fwd",backend.preferences); enabled: calendar.shortcutsEnabled; onActivated: backend.moveCalendar(1) }
-    Shortcut { sequence: ShortcutRegistry.sequence("today",backend.preferences); enabled: calendar.shortcutsEnabled; onActivated: backend.showCalendarToday() }
+    Shortcut { sequence: ShortcutRegistry.sequence("today",backend.preferences); enabled: calendar.shortcutsEnabled; onActivated: calendar.goToday() }
+    // Fixed keys that give way to an action the user has put on them.
+    Shortcut { sequence: "Up"; enabled: calendar.shortcutsEnabled && calendar.monthView && ShortcutRegistry.unassigned("Up", "calendar", backend.preferences); onActivated: calendar.scrollWeeks(-1) }
+    Shortcut { sequence: "Down"; enabled: calendar.shortcutsEnabled && calendar.monthView && ShortcutRegistry.unassigned("Down", "calendar", backend.preferences); onActivated: calendar.scrollWeeks(1) }
 
     // One header-band row: Week fills its column with the title; Day sizes the
     // chip to "All day · Title".
@@ -369,6 +502,8 @@ Item {
         required property var modelData
         property bool labelled: false
         property real maximumWidth: 0
+        property string date: ""
+        opacity: calendar.beingDragged(modelData) ? .35 : 1
         objectName: "calendarAllDay-" + (modelData.event_id || modelData.id)
         width: labelled ? Math.min(chipText.implicitWidth + 22, maximumWidth) : maximumWidth; height: 22; radius: 5
         color: chipMouse.containsMouse ? Theme.hover : Theme.selected
@@ -381,8 +516,10 @@ Item {
         Rectangle { width: 3; height: parent.height; color: parent.color }
         Rectangle { width: 2; height: parent.height; color: calendar.sourceRule(chip.modelData) }
         Text { id: chipText; x: chip.labelled ? 12 : 10; width: parent.width - x - (chip.labelled ? 10 : 8); height: parent.height; text: (chip.labelled ? "All day · " : "") + chip.modelData.title; color: Theme.text; font.family: Theme.fontFamily; font.pointSize: Theme.fontPoints(11); verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight; textFormat: Text.PlainText }
-        MouseArea { id: chipMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: calendar.showEvent(chip.modelData, chip) }
-        FmToolTip { shown: chipMouse.containsMouse && !chip.labelled; text: "All day · " + chip.modelData.title }
+        MouseArea { id: chipMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: calendar.showEvent(chip.modelData, chip)
+            DayDrag { enabled: !chip.labelled; event: chip.modelData; date: chip.date }
+        }
+        FmToolTip { shown: chipMouse.containsMouse && !chip.labelled && !calendar.draggingEvent; text: "All day · " + chip.modelData.title }
     }
 
     ColumnLayout {
@@ -394,7 +531,7 @@ Item {
             Layout.fillWidth: true; Layout.preferredHeight: 40; Layout.bottomMargin: 8; spacing: 12
             Item {
                 Layout.fillWidth: true; implicitHeight: calendarTitle.implicitHeight
-                Text { id: calendarTitle; objectName: "calendarTitle"; anchors.verticalCenter: parent.verticalCenter; text: backend.calendarView === "week" ? "Week " + calendar.weekNumber() : backend.calendarView === "agenda" ? "Agenda" : backend.calendarView === "day" ? calendar.dayTitle() : Qt.formatDate(new Date(backend.calendarDate + "T12:00:00"), "MMMM yyyy"); color: Theme.text; font.family: Theme.fontFamily; font.pointSize: Theme.fontPoints(15); font.weight: Font.Medium; font.letterSpacing: 0}
+                Text { id: calendarTitle; objectName: "calendarTitle"; anchors.verticalCenter: parent.verticalCenter; width: Math.min(implicitWidth, parent.width); elide: Text.ElideRight; text: backend.calendarView === "week" ? "Week " + calendar.weekNumber() : backend.calendarView === "agenda" ? "Agenda" : backend.calendarView === "day" ? calendar.dayTitle() : Qt.formatDate(new Date(backend.calendarDate + "T12:00:00"), "MMMM yyyy"); color: Theme.text; font.family: Theme.fontFamily; font.pointSize: Theme.fontPoints(15); font.weight: Font.Medium; font.letterSpacing: 0}
                 Text { objectName: "calendarSubtitle"; x: calendarTitle.width + 12; width: Math.max(0, parent.width - x); anchors.baseline: calendarTitle.baseline; text: calendar.subtitle(); color: Theme.inkAlpha(.5); font.family: Theme.fontFamily; font.pointSize: Theme.fontPoints(12); visible: text.length > 0 && calendar.width > 1050; elide: Text.ElideRight; textFormat: Text.PlainText }
             }
             Item {
@@ -435,11 +572,23 @@ Item {
                 onActivated: function(index) { backend.setCalendarView(["day", "week", "month"][index]); currentIndex = Qt.binding(function() { return ["day", "week", "month"].indexOf(backend.calendarView) }) }
                 Accessible.name: "Calendar view"
             }
+            // Always in the same place and as wide as its longest label, so the
+            // view switch never moves; accent once the view has left today.
+            FmButton {
+                id: todayButton; objectName: "calendarTodayButton"
+                TextMetrics { id: todayWidest; font: todayButton.font; text: "This month" }
+                implicitWidth: Math.ceil(todayWidest.advanceWidth) + 24; implicitHeight: 30; leftPadding: 8; rightPadding: 8
+                text: calendar.todayLabel; font.pointSize: Theme.fontPoints(12); font.weight: Font.Normal
+                foreground: calendar.atToday ? Theme.inkAlpha(.45) : Theme.accent
+                tip: calendar.withKey(Qt.formatDate(new Date(backend.todayDate + "T12:00:00"), "dddd d MMMM"), "today")
+                background: Rectangle { radius: 5; color: todayButton.hovered ? Theme.surface : "transparent"; border.color: todayButton.visualFocus ? Theme.focusBorder : calendar.atToday ? Theme.controlBorder : Theme.accentAlpha(.45) }
+                onClicked: calendar.goToday()
+            }
             Rectangle {
                 id: navigation; implicitWidth: navigationRow.width + 2; implicitHeight: 30; radius: 5; color: "transparent"; border.color: Theme.controlBorder
                 Row {
                     id: navigationRow; x: 1; y: 1; height: 28
-                    FmButton { objectName: "calendarPrevious"; iconName: "previous"; iconSize: 12; width: 30; height: 28; radius: 5; foreground: Theme.inkAlpha(.7); tip: "Previous — Left"; background: Rectangle { radius: 5; color: parent.hovered ? Theme.surface : "transparent"; border.width: parent.visualFocus ? 1 : 0; border.color: Theme.focusBorder } onClicked: backend.moveCalendar(-1) }
+                    FmButton { objectName: "calendarPrevious"; iconName: "previous"; iconSize: 12; width: 30; height: 28; radius: 5; foreground: Theme.inkAlpha(.7); tip: calendar.withKey("Previous " + calendar.stepName, "back"); background: Rectangle { radius: 5; color: parent.hovered ? Theme.surface : "transparent"; border.width: parent.visualFocus ? 1 : 0; border.color: Theme.focusBorder } onClicked: backend.moveCalendar(-1) }
                     Rectangle { width: Theme.ruleWidth; height: 28; color: Theme.controlBorder }
                     FmButton {
                         id: dateButton; objectName: "calendarDatePickerButton"; height: 28; leftPadding: 12; rightPadding: 12
@@ -447,12 +596,12 @@ Item {
                         iconName: "down"; iconSize: 10; iconSpacing: 8; iconTrailing: true; iconColor: Theme.inkAlpha(.4)
                         foreground: backend.calendarDate === backend.todayDate ? Theme.text : Theme.inkAlpha(.85)
                         text: backend.calendarView === "week" ? Qt.formatDate(calendar.dateAt(0), calendar.dateAt(0).getMonth() === calendar.dateAt(6).getMonth() ? "d" : "d MMM") + " – " + Qt.formatDate(calendar.dateAt(6), "d MMM") : backend.calendarView === "month" ? Qt.formatDate(new Date(backend.calendarDate + "T12:00:00"), "MMM yyyy") : backend.calendarDate === backend.todayDate ? "Today" : Qt.formatDate(new Date(backend.calendarDate + "T12:00:00"), "ddd d MMM")
-                        selected: datePicker.opened; tip: "Pick a date — T for today"
+                        selected: datePicker.opened; tip: calendar.monthView ? "Pick a month" : backend.calendarView === "week" ? "Pick a week" : "Pick a date"
                         background: Rectangle { color: datePicker.opened || parent.hovered ? Theme.surface : "transparent"; border.width: parent.visualFocus ? 1 : 0; border.color: Theme.focusBorder }
                         onClicked: { datePicker.month = new Date(backend.calendarDate + "T12:00:00"); datePicker.opened ? datePicker.close() : datePicker.open() }
                     }
                     Rectangle { width: Theme.ruleWidth; height: 28; color: Theme.controlBorder }
-                    FmButton { objectName: "calendarNext"; iconName: "next"; iconSize: 12; width: 30; height: 28; radius: 5; foreground: Theme.inkAlpha(.7); tip: "Next — Right"; background: Rectangle { radius: 5; color: parent.hovered ? Theme.surface : "transparent"; border.width: parent.visualFocus ? 1 : 0; border.color: Theme.focusBorder } onClicked: backend.moveCalendar(1) }
+                    FmButton { objectName: "calendarNext"; iconName: "next"; iconSize: 12; width: 30; height: 28; radius: 5; foreground: Theme.inkAlpha(.7); tip: calendar.withKey("Next " + calendar.stepName, "fwd"); background: Rectangle { radius: 5; color: parent.hovered ? Theme.surface : "transparent"; border.width: parent.visualFocus ? 1 : 0; border.color: Theme.focusBorder } onClicked: backend.moveCalendar(1) }
                 }
             }
             FmButton { id: moreButton; objectName: "calendarMoreButton"; iconName: "more"; implicitWidth: 28; implicitHeight: 28; tip: "Calendar options and coverage"; onClicked: moreMenu.open() }
@@ -504,7 +653,7 @@ Item {
                     Column {
                         x: 10; width: parent.width - 16; spacing: 6
                         y: dayHeader.single ? parent.height - 10 - height : 32
-                        Repeater { model: dayHeader.chips; AllDayChip { labelled: dayHeader.single; maximumWidth: parent.width } }
+                        Repeater { model: dayHeader.chips; AllDayChip { labelled: dayHeader.single; maximumWidth: parent.width; date: dayHeader.iso } }
                         Repeater {
                             model: dayHeader.previews
                             Rectangle {
@@ -522,6 +671,7 @@ Item {
                             onClicked: { allDayOverflow.eventRows = dayHeader.allDay; allDayOverflow.open() }
                         }
                     }
+                    Rectangle { visible: calendar.dayTarget === dayHeader.iso; anchors.fill: parent; anchors.margins: 1; radius: 5; color: Theme.accentAlpha(.08); border.color: Theme.accent }
                     // Only Week view underlines today, in accent.
                     Rectangle { y: parent.height - height; width: parent.width; height: Theme.ruleWidth; color: dayHeader.today && !dayHeader.single ? Theme.accent : Theme.line }
                 }
@@ -537,6 +687,19 @@ Item {
                 onContentYChanged: calendar.rememberGridPosition()
                 onMovementEnded: { calendar.retainedTopHour = Math.max(0, contentY) / calendar.hourHeight; backend.remember("calendarY", contentY); Qt.callLater(calendar.preserveGridPosition) }
                 ScrollBar.vertical: FmScrollBar {}
+                // The pointer's place on a dragged block, in the visible grid; near
+                // its top or bottom edge a grid taller than the window scrolls.
+                Timer {
+                    id: blockDrag
+                    property real origin: 0
+                    property point pointer: Qt.point(0, 0)
+                    readonly property real push: pointer.y < 24 ? -6 : pointer.y > gridScroll.height - 24 ? 6 : 0
+                    function follow(at) { pointer = at; step() }
+                    function step() { calendar.dragBlock(Math.floor((pointer.x - grid.x) / grid.dayWidth), (pointer.y + gridScroll.contentY - origin) / calendar.hourHeight) }
+                    interval: 16; repeat: true
+                    running: calendar.draggingEvent && calendar.eventDrag.mode !== "day" && !moveDialog.visible && push !== 0 && gridScroll.contentHeight > gridScroll.height
+                    onTriggered: { gridScroll.contentY = Math.max(0, Math.min(gridScroll.contentHeight - gridScroll.height, gridScroll.contentY + push)); step() }
+                }
                 Repeater { model: 25
                     Text { required property int index; objectName: "calendarHour-" + index; x: 0; y: Math.max(0, index * calendar.hourHeight - (index === 24 ? height : index === 0 ? 0 : height / 2)); text: (index < 10 ? "0" : "") + index + ":00"; color: Theme.inkAlpha(index >= calendar.workingStart && index <= calendar.workingEnd ? .5 : .3); font.family: Theme.fontFamily; font.pointSize: Theme.fontPoints(10.5); font.features: {"tnum": 1} }
                 }
@@ -573,7 +736,7 @@ Item {
                     Item {
                         id: slotGhost; objectName: "calendarSlotGhost"
                         readonly property var slot: calendar.hoverSlot
-                        visible: slot.index !== undefined && slot.index < calendar.dayCount && calendar.canCreate && calendar.rangeDrag.index === undefined
+                        visible: slot.index !== undefined && slot.index < calendar.dayCount && calendar.canCreate && calendar.rangeDrag.index === undefined && !calendar.draggingEvent
                             && !editor.opened && calendar.slotFree(slot.index, slot.t)
                         x: (slot.index || 0) * grid.dayWidth + 4; width: Math.max(0, grid.dayWidth - 10)
                         height: calendar.ghostHeight; y: Math.min((slot.t || 0) * calendar.hourHeight, 24 * calendar.hourHeight - height)
@@ -616,6 +779,7 @@ Item {
                             Keys.onSpacePressed: calendar.showEvent(modelData, eventBox)
                             border.width: activeFocus ? 1 : 0; border.color: Theme.accent
                             visible: !modelData.all_day && modelData.day_index >= 0 && modelData.day_index < calendar.dayCount && !calendar.editingEvent(modelData)
+                            opacity: calendar.beingDragged(modelData) ? .35 : 1
                             readonly property real inset: calendar.dayCount === 1 ? 4 : 3
                             readonly property real span: grid.dayWidth - (calendar.dayCount === 1 ? 10 : 7)
                             x: modelData.day_index * grid.dayWidth + inset + (modelData.column || 0) * span / (modelData.columns || 1); y: modelData.start_hour * calendar.hourHeight
@@ -638,8 +802,33 @@ Item {
                                 Text { id: eventTitle; text: eventBox.modelData.title; textFormat: Text.PlainText; color: eventBox.declined ? Theme.inkAlpha(.35) : eventBox.unanswered ? Theme.inkAlpha(.7) : eventBox.maybe ? Theme.inkAlpha(.85) : Theme.text; font.strikeout: eventBox.declined; font.family: Theme.fontFamily; font.pointSize: Theme.fontPoints(calendar.dayCount === 1 ? 12 : 11.5); font.weight: Font.Medium; width: Math.min(implicitWidth, Math.max(0, parent.width - (eventTime.visible ? eventTime.width + parent.spacing : 0))); elide: Text.ElideRight }
                                 Text { visible: calendar.dayCount === 1 && text.length > 0; y: eventTitle.baselineOffset - baselineOffset; text: calendar.eventSub(eventBox.modelData); width: Math.max(0, parent.width - eventTime.width - eventTitle.width - 2 * parent.spacing); color: Theme.inkAlpha(.5); font.family: Theme.fontFamily; font.pointSize: Theme.fontPoints(11.5); elide: Text.ElideRight; textFormat: Text.PlainText }
                             }
-                            MouseArea { id: eventMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { eventBox.forceActiveFocus(); calendar.showEvent(eventBox.modelData, eventBox) } }
-                            FmToolTip { shown: eventMouse.containsMouse; text: eventBox.modelData.title + " · " + eventBox.modelData.start_display + (Theme.responseLabel(eventBox.modelData) ? " · " + Theme.responseLabel(eventBox.modelData) : "") + "\n" + eventBox.modelData.account_name + " / " + eventBox.modelData.calendar_name }
+                            MouseArea {
+                                id: eventMouse
+                                // Asked only of the block under the pointer.
+                                readonly property bool ready: containsMouse && calendar.movable(eventBox.modelData)
+                                readonly property bool onFoot: ready && mouseY >= height - Math.min(7, height / 4) && calendar.endsHere(eventBox.modelData)
+                                property point pressedAt: Qt.point(0, 0)
+                                property string pressMode: ""
+                                property bool dragged: false
+                                anchors.fill: parent; hoverEnabled: true; preventStealing: ready
+                                cursorShape: pressed ? (dragged ? (pressMode === "resize" ? Qt.SizeVerCursor : Qt.ClosedHandCursor) : Qt.PointingHandCursor) : onFoot ? Qt.SizeVerCursor : Qt.PointingHandCursor
+                                onPressed: function(mouse) { dragged = false; pressMode = onFoot ? "resize" : ready ? "move" : ""; pressedAt = mapToItem(grid, mouse.x, mouse.y) }
+                                onPositionChanged: function(mouse) {
+                                    if (!pressed || !pressMode) return
+                                    const at = mapToItem(grid, mouse.x, mouse.y)
+                                    if (!dragged) {
+                                        if (Math.hypot(at.x - pressedAt.x, at.y - pressedAt.y) < 5) return
+                                        dragged = true
+                                        if (calendar.beginEventDrag(eventBox.modelData, pressMode, eventBox.modelData.date)) blockDrag.origin = pressedAt.y
+                                    }
+                                    blockDrag.follow(mapToItem(gridScroll, mouse.x, mouse.y))
+                                }
+                                onReleased: if (dragged) calendar.dropEvent()
+                                onCanceled: if (dragged) calendar.cancelEventDrag()
+                                Component.onDestruction: if (pressed && dragged) calendar.cancelEventDrag()
+                                onClicked: { if (dragged) return; eventBox.forceActiveFocus(); calendar.showEvent(eventBox.modelData, eventBox) }
+                            }
+                            FmToolTip { shown: eventMouse.containsMouse && !eventMouse.pressed && !calendar.draggingEvent; text: eventBox.modelData.title + " · " + eventBox.modelData.start_display + (Theme.responseLabel(eventBox.modelData) ? " · " + Theme.responseLabel(eventBox.modelData) : "") + "\n" + eventBox.modelData.account_name + " / " + eventBox.modelData.calendar_name }
                             AccountBadge {
                                 id: accountBadge; diameter: 14
                                 anchors.top: parent.top; anchors.right: parent.right; anchors.topMargin: 3; anchors.rightMargin: 4
@@ -650,6 +839,26 @@ Item {
                             }
                             Accessible.role: Accessible.Button; Accessible.name: modelData.title + ", " + modelData.start_display
                             Accessible.onPressAction: calendar.showEvent(modelData, eventBox)
+                        }
+                    }
+                    // Where the dragged event would land. Kept across steps, so only its place changes.
+                    Repeater {
+                        model: calendar.dragRows.length
+                        Rectangle {
+                            required property int index
+                            readonly property var row: calendar.dragRows[index] || ({})
+                            objectName: "calendarMovePreview-" + index
+                            visible: row.all_day === false
+                            x: (row.day_index || 0) * grid.dayWidth + 3; y: (row.start_hour || 0) * calendar.hourHeight; width: grid.dayWidth - 7
+                            height: Math.max(20, (row.duration_hours || 0) * calendar.hourHeight - 1)
+                            radius: 5; color: Theme.accentAlpha(.14); border.color: Theme.accent; clip: true
+                            Rectangle { width: 2; height: parent.height; color: Theme.accent }
+                            Text {
+                                readonly property bool tall: parent.height >= 34
+                                x: 9; y: 3; width: parent.width - 14; height: parent.height - 4; wrapMode: tall ? Text.Wrap : Text.NoWrap; elide: Text.ElideRight; textFormat: Text.PlainText
+                                text: (parent.row.time_display || "") + " – " + (parent.row.end_display || "") + (tall ? "\n" : " · ") + (parent.row.title || "")
+                                color: Theme.accent; font.family: Theme.fontFamily; font.pointSize: Theme.fontPoints(10.5); font.weight: Font.Medium; font.features: {"tnum": 1}
+                            }
                         }
                     }
                     Repeater {
@@ -692,7 +901,28 @@ Item {
             }
         }
         RowLayout {
-            visible: calendar.monthView; Layout.fillWidth: true; Layout.fillHeight: true; Layout.bottomMargin: 16; spacing: 0
+            id: monthRow; objectName: "calendarMonthGrid"
+            visible: calendar.monthView; Layout.fillWidth: true; Layout.fillHeight: true; Layout.bottomMargin: 16; spacing: 0; clip: true
+            readonly property real slide: Theme.snap(calendar.weekSlide * height / weekAxis.rows)
+            // One wheel notch is one week. A trackpad adds up small steps, and
+            // what is left of a gesture is dropped once it stops.
+            WheelHandler {
+                id: monthWheel
+                property real rest: 0
+                enabled: calendar.monthView && !calendar.popupOpen && !calendar.draggingEvent
+                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                onWheel: function(event) {
+                    const delta = event.angleDelta.y
+                    // macOS reports a trackpad at two units a pixel: 90 px of travel a week.
+                    const step = Qt.platform.os === "osx" && delta % 120 !== 0 ? 180 : 120
+                    if (rest * delta < 0) rest = 0
+                    rest += delta
+                    const weeks = Math.trunc(rest / step)
+                    if (weeks !== 0) { rest -= weeks * step; calendar.scrollWeeks(-weeks) }
+                    monthWheelIdle.restart()
+                }
+            }
+            Timer { id: monthWheelIdle; interval: 250; onTriggered: monthWheel.rest = 0 }
             Item {
                 id: weekAxis
                 readonly property int rows: Math.max(1, Math.ceil(calendar.monthCells / 7))
@@ -707,7 +937,7 @@ Item {
                         // The current week opens on today; any other on its first day.
                         function open() { if (start.iso) calendar.openWeek(current ? backend.todayDate : start.iso) }
                         objectName: "calendarWeekNumber-" + index
-                        y: index * weekAxis.height / weekAxis.rows; width: weekAxis.width - 1; height: weekAxis.height / weekAxis.rows
+                        y: index * weekAxis.height / weekAxis.rows + monthRow.slide; width: weekAxis.width - 1; height: weekAxis.height / weekAxis.rows
                         Accessible.role: Accessible.Button; Accessible.name: "Open week " + number
                         Accessible.onPressAction: open()
                         Text { y: 9; text: weekRow.number ? "W" + weekRow.number : ""; color: weekMouse.containsMouse ? Theme.text : Theme.inkAlpha(.4); font.family: Theme.fontFamily; font.pointSize: Theme.fontPoints(10.5); font.features: {"tnum": 1} }
@@ -719,7 +949,7 @@ Item {
             }
             GridLayout {
                 id: monthGrid
-                transform: Translate { x: calendar.travelShift } opacity: calendar.travelFade
+                transform: Translate { x: calendar.travelShift; y: monthRow.slide } opacity: calendar.travelFade
                 Layout.fillWidth: true; Layout.fillHeight: true; columns: 7; columnSpacing: 0; rowSpacing: 0
                 Repeater { model: 42
                     Rectangle {
@@ -748,14 +978,38 @@ Item {
                         Rectangle { x: parent.width - width; width: Theme.ruleWidth; height: parent.height; color: Theme.line }
                         Rectangle { y: parent.height - height; width: parent.width; height: Theme.ruleWidth; color: Theme.line }
                         Rectangle { objectName: "calendarMonthToday"; visible: monthCell.isToday; anchors.fill: parent; color: "transparent"; border.width: 1; border.color: Theme.accentAlpha(.45) }
+                        Rectangle { visible: !!monthCell.day.iso && calendar.dayTarget === monthCell.day.iso; anchors.fill: parent; anchors.margins: 1; radius: 5; color: Theme.accentAlpha(.08); border.color: Theme.accent }
                         HoverHandler { id: monthHover }
                         MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: calendar.openDay(monthCell.index) }
-                        FmToolTip { shown: monthHover.hovered && !monthDate.hovered; text: shown ? "Open " + Qt.formatDate(monthCell.day.date, "dddd d MMMM") : "" }
+                        FmToolTip { shown: monthHover.hovered && !calendar.draggingEvent && !monthDate.hovered && !(monthAdd.item && monthAdd.item.hovered); text: shown ? "Open " + Qt.formatDate(monthCell.day.date, "dddd d MMMM") : "" }
                         Column { x: 8; y: 6; width: parent.width - 16; spacing: 3
                             Item { width: parent.width; height: Math.round(Theme.fontSize(19) * 1.2) + 2
                                 FmButton { id: monthDate; objectName: "calendarMonthDate-" + monthCell.index; text: monthCell.day.iso ? monthCell.day.date.getDate() : ""; height: Math.round(Theme.fontSize(19) * 1.2); leftPadding: 0; rightPadding: 0; topPadding: 0; bottomPadding: 0; textAlignment: Text.AlignLeft; font.pointSize: Theme.fontPoints(19); font.weight: Font.Medium; font.letterSpacing: 0; foreground: monthCell.isToday ? Theme.accent : !monthCell.inMonth ? Theme.inkAlpha(.3) : monthCell.past ? Theme.inkAlpha(.5) : monthCell.weekendDay ? Theme.inkAlpha(.6) : Theme.text; background: Item {} onClicked: calendar.openDay(monthCell.index) }
+                            // The month's name where one starts, and on the first day shown.
+                            Text {
+                                objectName: "calendarMonthName-" + monthCell.day.iso
+                                visible: !!monthCell.day.iso && (monthCell.index === 0 || monthCell.day.date.getDate() === 1)
+                                x: monthDate.width + 6; y: monthDate.y + (monthDate.height - height) / 2
+                                text: visible ? Qt.formatDate(monthCell.day.date, "MMM") : ""
+                                color: monthCell.inMonth ? Theme.inkAlpha(.6) : Theme.inkAlpha(.35); font.family: Theme.fontFamily; font.pointSize: Theme.fontPoints(11.5)
+                            }
+                            // A new event on the hovered day, beside its mail count.
+                            Loader {
+                                id: monthAdd
+                                active: monthHover.hovered && calendar.canCreate && !calendar.popupOpen && !calendar.draggingEvent && calendar.weekSlide === 0
+                                anchors.right: parent.right; anchors.rightMargin: monthMail.active ? monthMail.width + 4 : 0; anchors.verticalCenter: monthDate.verticalCenter
+                                sourceComponent: FmButton {
+                                    objectName: "calendarMonthAdd-" + monthCell.day.iso
+                                    iconName: "plus"; iconSize: 10; implicitWidth: 22; implicitHeight: 20; leftPadding: 0; rightPadding: 0; topPadding: 0; bottomPadding: 0
+                                    foreground: hovered ? Theme.text : Theme.inkAlpha(.5); focusPolicy: Qt.NoFocus
+                                    tip: "New event on " + Qt.formatDate(monthCell.day.date, "dddd d MMMM")
+                                    background: Rectangle { radius: 5; color: parent.hovered ? Theme.hover : "transparent" }
+                                    onClicked: calendar.createEventOn(monthCell.day.iso)
+                                }
+                            }
                             // Only past and current days with counts create a badge.
                             Loader {
+                                id: monthMail
                                 active: !!calendar.mailDays[monthCell.day.iso] && monthCell.day.iso <= backend.todayDate
                                 anchors.right: parent.right; anchors.verticalCenter: monthDate.verticalCenter
                                 sourceComponent: CalendarMailCount {
@@ -772,6 +1026,7 @@ Item {
                                 Rectangle {
                                     id: monthEvent; required property int index; readonly property var modelData: monthCell.rows[monthCell.first + index] || ({}); visible: index < monthCell.shown; width: monthCell.width - 16; height: Math.round(Theme.fontSize(11) * 1.3); color: "transparent"
                                     readonly property var rsvp: Theme.rsvpOf(modelData)
+                                    opacity: calendar.beingDragged(modelData) ? .35 : 1
                                     readonly property real doneOpacity: rsvp === "no" ? .4 : monthCell.eventDone(modelData) ? .5 : 1
                                     ChipEdge {
                                         height: parent.height; opacity: monthEvent.doneOpacity
@@ -800,6 +1055,7 @@ Item {
                                             Text { text: monthEvent.modelData.title || ""; width: Math.max(0, monthEvent.width - 8 - (monthEventTime.visible ? monthEventTime.width + 4 : 0)); color: !monthCell.inMonth ? Theme.inkAlpha(.45) : Theme.text; font.strikeout: monthEvent.rsvp === "no"; font.family: Theme.fontFamily; font.pointSize: Theme.fontPoints(11); elide: Text.ElideRight; textFormat: Text.PlainText; anchors.verticalCenter: parent.verticalCenter }
                                         }
                                         onClicked: calendar.showEvent(monthEvent.modelData, monthEvent)
+                                        DayDrag { event: monthEvent.modelData; date: monthCell.day.iso }
                                     }
                                 }
                             }
@@ -904,16 +1160,36 @@ Item {
         property int hoveredCell: -1
         function dateFor(index) { return new Date(month.getFullYear(), month.getMonth(), 1 + index - offset, 12) }
         function select(date) { backend.setCalendarDate(Qt.formatDate(date, "yyyy-MM-dd")); close() }
+        // This month opens on today; any other on its first day.
+        function selectMonth(index) {
+            const today = new Date(backend.todayDate + "T12:00:00"), current = today.getFullYear() === month.getFullYear() && today.getMonth() === index
+            select(current ? today : new Date(month.getFullYear(), index, 1, 12))
+        }
+        // One page: a year of months in Month view, else a month of days.
+        function turn(pages) { month = calendar.monthView ? new Date(month.getFullYear() + pages, month.getMonth(), 1) : new Date(month.getFullYear(), month.getMonth() + pages, 1) }
         modal: false; focus: true; closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         background: Rectangle { color: Theme.surface; radius: 8; border.color: Theme.controlBorder }
         contentItem: ColumnLayout {
             property bool blocksWorkspaceShortcuts: true
             spacing: 8
+            WheelHandler {
+                id: pickerWheel
+                property real rest: 0
+                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                onWheel: function(event) {
+                    if (rest * event.angleDelta.y < 0) rest = 0
+                    rest += event.angleDelta.y
+                    const step = event.angleDelta.y % 120 !== 0 ? 240 : 120, pages = Math.trunc(rest / step)
+                    if (pages !== 0) { rest -= pages * step; datePicker.turn(-pages) }
+                    pickerWheelIdle.restart()
+                }
+            }
+            Timer { id: pickerWheelIdle; interval: 250; onTriggered: pickerWheel.rest = 0 }
             RowLayout {
                 Layout.fillWidth: true
-                FmButton { iconName: "previous"; implicitWidth: 26; implicitHeight: 26; onClicked: datePicker.month = new Date(datePicker.month.getFullYear() - (backend.calendarView === "month" ? 1 : 0), datePicker.month.getMonth() - (backend.calendarView === "month" ? 0 : 1), 1) }
+                FmButton { iconName: "previous"; implicitWidth: 26; implicitHeight: 26; onClicked: datePicker.turn(-1) }
                 Text { text: Qt.formatDate(datePicker.month, backend.calendarView === "month" ? "yyyy" : "MMMM yyyy"); color: Theme.text; font.pointSize: Theme.fontPoints(12); font.weight: Font.Medium; Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter }
-                FmButton { iconName: "next"; implicitWidth: 26; implicitHeight: 26; onClicked: datePicker.month = new Date(datePicker.month.getFullYear() + (backend.calendarView === "month" ? 1 : 0), datePicker.month.getMonth() + (backend.calendarView === "month" ? 0 : 1), 1) }
+                FmButton { iconName: "next"; implicitWidth: 26; implicitHeight: 26; onClicked: datePicker.turn(1) }
             }
             GridLayout {
                 visible: backend.calendarView !== "month"; Layout.fillWidth: true; columns: 7; rowSpacing: 2; columnSpacing: 0
@@ -933,13 +1209,13 @@ Item {
             GridLayout {
                 visible: backend.calendarView === "month"; Layout.fillWidth: true; columns: 3; columnSpacing: 4; rowSpacing: 4
                 Repeater { model: datePicker.visible ? 12 : 0
-                    FmButton { required property int index; text: Qt.formatDate(new Date(datePicker.month.getFullYear(), index, 1), "MMM"); Layout.fillWidth: true; implicitHeight: 34; selected: index === new Date(backend.calendarDate + "T12:00:00").getMonth() && datePicker.month.getFullYear() === new Date(backend.calendarDate + "T12:00:00").getFullYear(); onClicked: datePicker.select(new Date(datePicker.month.getFullYear(), index, 1, 12)) }
+                    FmButton { required property int index; text: Qt.formatDate(new Date(datePicker.month.getFullYear(), index, 1), "MMM"); Layout.fillWidth: true; implicitHeight: 34; selected: index === new Date(backend.calendarDate + "T12:00:00").getMonth() && datePicker.month.getFullYear() === new Date(backend.calendarDate + "T12:00:00").getFullYear(); onClicked: datePicker.selectMonth(index) }
                 }
             }
             Text { visible: backend.calendarView === "week"; text: "Pick any day — the whole week opens"; color: Theme.subtle; font.pointSize: Theme.fontPoints(10.5); Layout.alignment: Qt.AlignHCenter }
             Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.line }
             RowLayout { Layout.fillWidth: true
-                FmButton { text: "Today"; foreground: Theme.accent; implicitHeight: 24; font.pointSize: Theme.fontPoints(11.5); onClicked: { backend.showCalendarToday(); datePicker.close() } }
+                FmButton { text: calendar.todayLabel; foreground: Theme.accent; implicitHeight: 24; font.pointSize: Theme.fontPoints(11.5); onClicked: { calendar.goToday(); datePicker.close() } }
                 Text { text: backend.preferences.calendar_display_time_zone || "Time zone unavailable"; color: Theme.subtle; font.pointSize: Theme.fontPoints(10.5); Layout.fillWidth: true; horizontalAlignment: Text.AlignRight }
             }
         }
@@ -959,7 +1235,22 @@ Item {
             Text { text: "Combined · " + (backend.preferences.calendar_display_time_zone || "Time zone unavailable") + "\n" + backend.calendarCoverage; color: Theme.subtle; font.pointSize: Theme.fontPoints(10.5); wrapMode: Text.Wrap; Layout.fillWidth: true }
         }
     }
-    EventDetails { id: details; onEditRequested: function(event) { editor.editEvent = event; editor.openForDate(event.start.slice(0, 10)) } }
+    // A day drag carries the event's name and the day it would land on.
+    Rectangle {
+        objectName: "calendarDragLabel"
+        visible: calendar.draggingEvent && calendar.eventDrag.mode === "day" && !moveDialog.visible; z: 50
+        width: Math.min(260, dragText.implicitWidth + 20); height: dragText.implicitHeight + 10
+        x: Math.max(8, Math.min(calendar.width - width - 8, calendar.dragPoint.x + 12)); y: Math.max(0, Math.min(calendar.height - height - 8, calendar.dragPoint.y + 14))
+        radius: 5; color: Theme.bg4; border.color: calendar.dayTarget ? Theme.accent : Theme.line2
+        Text {
+            id: dragText
+            x: 10; y: 5; width: parent.width - 20; elide: Text.ElideRight; textFormat: Text.PlainText
+            text: calendar.draggingEvent ? (calendar.dayTarget ? Qt.formatDate(new Date(calendar.dayTarget + "T12:00:00"), "ddd d MMM") + (calendar.eventDrag.event.all_day || calendar.eventDrag.event.time_display === "Continued" ? "" : ", " + calendar.eventDrag.event.time_display) + " · " : "") + (calendar.eventDrag.event.title || "Untitled event") : ""
+            color: Theme.text; font.family: Theme.fontFamily; font.pointSize: Theme.fontPoints(11); font.features: {"tnum": 1}
+        }
+    }
+    CalendarMoveDialog { id: moveDialog; onAboutToHide: calendar.eventDrag = ({}) }
+    EventDetails { id: details; onEditRequested: function(event) { editor.openEvent(event) } }
     EventEditor { id: editor }
     CalendarOperations { id: operationHistory }
     CalendarEventList { id: allDayOverflow; title: "All-day events"; available: backend.calendarReady && backend.connected; onEventSelected: function(event) { calendar.showEvent(event) } }

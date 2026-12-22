@@ -2,6 +2,22 @@
 
 Notable changes to fuckMail. There are no tagged releases yet; everything is unreleased.
 
+## 2026-12-22
+
+- Calendar's Month view scrolls by week: turn the mouse wheel, swipe on a trackpad, or press `↑` / `↓`. The title follows the month filling the middle of the grid, and the first of each month shows its name.
+- A **Today** / **This week** / **This month** button sits beside the date control in every Calendar view. It turns the accent colour once you've moved away. `T` does the same, and brings the current time into view if you're already there.
+- Pointing at a day in Month shows a **+** that starts an event on that day.
+- Drag an event to move it: to another time or day in Day and Week, or to another day in Month and Week's all-day row. Drag the foot of an event to change its length. `Esc` puts it back, and Undo is offered before anything is sent to Google.
+- A dragged event with guests asks first, since Google emails them. A repeating one asks which occurrences to change; moving to another day applies to that occurrence only.
+- The wheel turns the pages of Calendar's date picker, and picking the current month there opens on today.
+- `T`, or picking another day in the week or month already shown, no longer slides the view as if it had moved.
+- Mail counts stay on Calendar's days while the next dates load.
+- Any event on a calendar you can write to can be deleted, not only ones you organized: invitations, events Gmail made and locked events too. The confirmation says when only your copy goes. `Delete` works on an open event.
+- **Yes**, **Maybe** and **No** now work on invitations they used to refuse: locked events, meetings from other video services, and an invitation to a single day of a repeating event.
+- Closing the event editor with `Esc` or ✕ asks before discarding what you've typed. It used to drop it.
+- An event you can't change right now says why: read-only calendar access, or paused sync.
+- An event's overlap warning no longer counts events you declined.
+
 ## 2026-12-09
 
 - Unfolding a reply's quote with "···" no longer scrolls what you've written out of view.

@@ -393,7 +393,18 @@ QString MailBackend::calendarRangeStart(const QString &view, const QString &date
     const int first = m_preferences.value("week_start", "monday").toString() == "sunday" ? 7 : 1;
     return day.addDays(-((day.dayOfWeek() - first + 7) % 7)).toString(Qt::ISODate);
 }
-QString MailBackend::calendarFrom() const { return calendarRangeStart(m_calendarView, m_calendarDate); }
+QString MailBackend::calendarFrom() const { return calendarScrolled() ? m_calendarScroll.from : calendarRangeStart(m_calendarView, m_calendarDate); }
+bool MailBackend::calendarScrolled() const {
+    // A changed week start moves the rows, so an older scroll no longer fits them.
+    return m_calendarView == "month" && !m_calendarScroll.from.isEmpty() && m_calendarScroll.date == m_calendarDate
+        && calendarRangeStart("week", m_calendarScroll.from) == m_calendarScroll.from;
+}
+int MailBackend::calendarMonthRows() const {
+    if (calendarScrolled()) return m_calendarScroll.rows;
+    const auto date = QDate::fromString(m_calendarDate, Qt::ISODate);
+    const auto first = QDate::fromString(calendarRangeStart("month", m_calendarDate), Qt::ISODate);
+    return int(first.daysTo(QDate(date.year(), date.month(), date.daysInMonth()))) / 7 + 1;
+}
 // Navigation is remembered without a save on every step; see savePreferences.
 void MailBackend::rememberCalendarNavigation(const QVariantMap &values) {
     for (auto it = values.cbegin(); it != values.cend(); ++it) { m_preferences[it.key()] = it.value(); m_navigationPending[it.key()] = it.value(); }
@@ -409,8 +420,8 @@ void MailBackend::setCalendarView(const QString &view) {
     m_calendarView = view; rememberCalendarPlace(); showCalendarRange();
 }
 void MailBackend::setCalendarDate(const QString &date) {
-    if (!QDate::fromString(date, Qt::ISODate).isValid() || date == m_calendarDate) return;
-    m_calendarDate = date; rememberCalendarPlace(); showCalendarRange();
+    if (!QDate::fromString(date, Qt::ISODate).isValid() || (date == m_calendarDate && !calendarScrolled())) return;
+    m_calendarScroll = {}; m_calendarDate = date; rememberCalendarPlace(); showCalendarRange();
 }
 void MailBackend::openCalendarDay(const QString &date) {
     if (!QDate::fromString(date, Qt::ISODate).isValid() || (date == m_calendarDate && m_calendarView == "day")) return;
@@ -427,6 +438,26 @@ void MailBackend::moveCalendar(int delta) {
     auto day = QDate::fromString(m_calendarDate, Qt::ISODate);
     day = m_calendarView == "month" ? day.addMonths(delta) : day.addDays(delta * (m_calendarView == "week" ? 7 : m_calendarView == "agenda" ? 42 : 1));
     setCalendarDate(day.toString(Qt::ISODate));
+}
+void MailBackend::scrollCalendarWeeks(int weeks) {
+    if (m_calendarView != "month" || weeks == 0) return;
+    // The number of rows holds while scrolling, so they never change height.
+    const int rows = calendarMonthRows();
+    const auto first = QDate::fromString(calendarFrom(), Qt::ISODate).addDays(qint64(weeks) * 7);
+    if (!first.isValid()) return;
+    const auto last = first.addDays(rows * 7 - 1), middle = first.addDays(rows * 7 / 2);
+    const auto shown = [&](const QDate &day) { return day >= first && day <= last && day.year() == middle.year() && day.month() == middle.month(); };
+    // The date stays on a visible day of the titled month: itself, else today, else the first.
+    auto date = QDate::fromString(m_calendarDate, Qt::ISODate);
+    if (!shown(date)) date = QDate::fromString(todayDate(), Qt::ISODate);
+    if (!shown(date)) date = std::max(first, QDate(middle.year(), middle.month(), 1));
+    m_calendarDate = date.toString(Qt::ISODate);
+    m_calendarScroll = {};
+    // Back on a whole month's own rows is that month again, not a scrolled one.
+    if (calendarFrom() != first.toString(Qt::ISODate) || calendarMonthRows() != rows)
+        m_calendarScroll = {first.toString(Qt::ISODate), m_calendarDate, rows};
+    m_calendarScrollTimer.start();
+    rememberCalendarPlace(); showCalendarRange();
 }
 void MailBackend::showCalendarToday() { setCalendarDate(todayDate()); }
 void MailBackend::moveTimeline(int delta) {
@@ -451,7 +482,7 @@ void MailBackend::rememberCalendarPlace() {
 void MailBackend::followToday() {
     const auto today = todayDate();
     if (m_timelineFollowsToday && m_timelineDate != today) { m_timelineDate = today; loadTimeline(false); }
-    if (m_calendarFollowsToday && !calendarShowsToday()) { m_calendarDate = today; showCalendarRange(); }
+    if (m_calendarFollowsToday && !calendarScrolled() && !calendarShowsToday()) { m_calendarDate = today; showCalendarRange(); }
 }
 void MailBackend::loadCalendarSources() {
     request("calendar_sources", {}, {}, [this](auto result, bool ok) {

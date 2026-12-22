@@ -30,3 +30,14 @@ QVariantList calendarPresentation(const QJsonArray &events, QDate first, int day
 /// filtered out. Uses only the rows' `day_index`, `start_hour`,
 /// `duration_hours`, `span_days` and `all_day`; other fields are unchanged.
 QVariantList reflowCalendarPresentation(const QVariantList &events);
+
+/// The time fields of `event` after its start and end move by whole civil days
+/// and minutes on the clock in `zone`: `start`, `end`, `all_day` and
+/// `time_zone`, written in the event's own zone.
+///
+/// Equal minutes move the event and keep its real length, even over a
+/// daylight-saving change; different minutes resize it. All-day events move by
+/// days only. An endpoint that does not change keeps its exact text. Returns an
+/// empty map when a time does not exist that day or the end would not follow
+/// the start. Pure function; safe on any thread.
+QVariantMap shiftedCalendarTimes(const QVariantMap &event, int days, int startMinutes, int endMinutes, const QTimeZone &zone);

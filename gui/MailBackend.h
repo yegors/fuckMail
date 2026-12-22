@@ -156,6 +156,9 @@ class MailBackend final : public QObject {
     Q_PROPERTY(QString calendarDate READ calendarDate NOTIFY eventsChanged)
     Q_PROPERTY(QString calendarFrom READ calendarFrom NOTIFY eventsChanged)
     Q_PROPERTY(int calendarDays READ calendarDays NOTIFY eventsChanged)
+    // Month view scrolled by weeks, away from its month's own first week.
+    Q_PROPERTY(bool calendarScrolled READ calendarScrolled NOTIFY eventsChanged)
+    Q_PROPERTY(int calendarMonthRows READ calendarMonthRows NOTIFY eventsChanged)
     Q_PROPERTY(QString calendarCoverage READ calendarCoverage NOTIFY calendarStatusChanged)
     Q_PROPERTY(QString timelineCoverage READ timelineCoverage NOTIFY timelineChanged)
     Q_PROPERTY(bool calendarReady READ calendarReady NOTIFY calendarStatusChanged)
@@ -193,9 +196,9 @@ public:
     QVariantMap draft() const { return m_draft; }
     QString activeDraftId() const { return m_activeDraft; }
     QVariantMap recipientInputs() const { QVariantMap values; for (auto it = m_recipientInputs.cbegin(); it != m_recipientInputs.cend(); ++it) values[it.key()] = it.value(); return values; }
-    QVariantList events() const { return visibleCalendarEvents(m_events, true, true, DeclinedRows::Preference); }
+    QVariantList events() const { return visibleCalendarEvents(movedCalendarRows(m_events, calendarFrom(), calendarDays()), true, true, DeclinedRows::Preference); }
     int calendarBandRows() const;
-    QVariantList todayEvents() const { return visibleCalendarEvents(m_todayEvents, true, true, DeclinedRows::Preference); }
+    QVariantList todayEvents() const { return visibleCalendarEvents(movedCalendarRows(m_todayEvents, m_timelineDate, 1), true, true, DeclinedRows::Preference); }
     QVariantList timelinePanels() const;
     QVariantList reminders() const { return visibleCalendarEvents(m_reminders, false, false, DeclinedRows::Hide); }
     Q_INVOKABLE void dismissCalendarReminder(const QVariantMap &event);
@@ -310,6 +313,8 @@ public:
     QString calendarDate() const { return m_calendarDate; }
     QString calendarFrom() const;
     int calendarDays() const;
+    bool calendarScrolled() const;
+    int calendarMonthRows() const;
     QString calendarCoverage() const { return m_calendarCoverage; }
     QString timelineCoverage() const { return m_timelineCoverage; }
     bool calendarReady() const { return m_calendarReady; }
@@ -495,6 +500,9 @@ public:
     Q_INVOKABLE void setCalendarSelected(const QString &account, const QString &calendar, bool selected);
     Q_INVOKABLE void setCalendarView(const QString &view);
     Q_INVOKABLE void moveCalendar(int delta);
+    // Month view: shows the weeks that many rows later (or earlier). The
+    // calendar date follows into the month that fills the middle of the grid.
+    Q_INVOKABLE void scrollCalendarWeeks(int weeks);
     Q_INVOKABLE void setCalendarDate(const QString &date);
     // One update for a month-day click instead of a date change then a view change.
     Q_INVOKABLE void openCalendarDay(const QString &date);
@@ -505,6 +513,11 @@ public:
     Q_INVOKABLE void calendarWrite(const QVariantMap &values);
     Q_INVOKABLE QString queueCalendarDeletion(const QVariantMap &values, const QVariantMap &event);
     Q_INVOKABLE QString queueCalendarDecline(const QVariantMap &values, const QVariantMap &event);
+    // Moves (equal minutes) or resizes a displayed or freshly read event after
+    // the Undo interval. Returns why not, also shown as a toast, or nothing.
+    Q_INVOKABLE QString moveCalendarEvent(const QVariantMap &event, int days, int startMinutes, int endMinutes);
+    // The event's time fields after such a move, or none when they cannot exist.
+    Q_INVOKABLE QVariantMap calendarShift(const QVariantMap &event, int days, int startMinutes, int endMinutes) const;
     Q_INVOKABLE QVariantMap calendarOccurrenceContext(const QString &account, const QString &calendar) const;
     Q_INVOKABLE void readCalendarOccurrence(const QVariantMap &selector, const QString &correlation);
     Q_INVOKABLE void loadCalendarOperations();
@@ -670,14 +683,19 @@ private:
     void localMailShown();
     void pollMailDelivery();
     void finishCalendarOperation(const QString &account, const QString &requestId, QJsonObject result, bool ok);
-    // A deletion, or a decline (an RSVP write), held for its Undo interval.
-    // A confirmed decline stays until the refreshed event shows it.
+    // A deletion, a decline (an RSVP write) or a move (an edit of the times),
+    // held for its Undo interval. A confirmed decline or move stays until the
+    // refreshed event shows it.
     struct CalendarDeletion {
         QVariantMap request, source, authority;
         qint64 deadline = 0;
         bool dispatched = false;
         bool confirmed = false;
+        int startMinutes = 0, endMinutes = 0;
         bool decline() const { return request.value("kind") == "rsvp"; }
+        bool move() const { return request.value("kind") == "edit"; }
+        // A series or following move shifts every occurrence it covers.
+        bool wide() const { const auto scope = request.value("recurring").toMap().value("scope"); return scope == "series" || scope == "following"; }
     };
     // Declined events: kept, hidden unless "Show declined" is on, or hidden.
     enum class DeclinedRows { Keep, Preference, Hide };
@@ -686,7 +704,11 @@ private:
     QVariantMap currentCalendarSource(const QVariantMap &event) const;
     QVariantList visibleCalendarEvents(const QVariantList &rows, bool reflow = false, bool filterByAccount = true, DeclinedRows declined = DeclinedRows::Keep) const;
     bool calendarEventHidden(const QVariantMap &event) const;
-    QString queueCalendarHold(const QVariantMap &values, const QVariantMap &event, bool decline);
+    QString queueCalendarHold(const QVariantMap &values, const QVariantMap &event);
+    QVariantMap heldCalendarFields(const QVariantMap &event, const QVariantMap &times) const;
+    QString calendarMoveText(const CalendarDeletion &pending) const;
+    QVariantList movedCalendarRows(const QVariantList &rows, const QString &from, int days) const;
+    bool calendarMoveShown(const CalendarDeletion &pending) const;
     void advanceCalendarDeletions();
     void undoCalendarDeletion(const QString &key);
     void cancelQueuedCalendarDeletions();
@@ -740,6 +762,9 @@ private:
     struct CalendarWindow { QString from; int days = 0; QJsonObject params; QString key; };
     CalendarWindow calendarWindow(const QString &from, int days) const;
     CalendarWindow calendarBaseWindow(const QString &date) const;
+    // The month windows that together hold every visible day.
+    QList<CalendarWindow> calendarSourceWindows() const;
+    void requestVisibleCalendar();
     QString calendarRangeStart(const QString &view, const QString &date) const;
     void publishCalendarWindow(const QJsonObject &result, const QString &from, int days);
     void presentCalendarWeek(const QJsonArray &events, const QTimeZone &zone);
@@ -762,7 +787,7 @@ private:
     void refreshCalendarMailActivity();
     QTimer m_calendarMailActivityTimer;
     QVariantMap m_calendarMailActivity;
-    QString m_calendarMailActivityScope, m_calendarMailActivityStamp;
+    QString m_calendarMailActivityScope, m_calendarMailActivityStamp, m_calendarMailActivityOwner;
     bool m_calendarMailActivityActive = false, m_calendarMailActivityCombined = true, m_calendarMailActivityBusy = false;
     // Set when Calendar opens: the next count read skips the refresh throttle.
     bool m_calendarMailActivityDue = false;
@@ -1167,6 +1192,11 @@ private:
     QSet<QString> m_calendarWindowRequests;
     quint64 m_calendarCacheEpoch = 0;
     QTimer m_calendarPrefetchTimer;
+    // Month view's first visible week once scrolled. It belongs to the date it
+    // was set with, so any other navigation returns to a whole month.
+    struct CalendarScroll { QString from, date; int rows = 0; } m_calendarScroll;
+    // Runs while weeks are being scrolled; reads made per range wait for it.
+    QTimer m_calendarScrollTimer;
     // View and date are saved quietly after navigation settles.
     QVariantMap m_navigationPending;
     QTimer m_navigationSaveTimer;

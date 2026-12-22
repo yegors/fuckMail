@@ -627,7 +627,16 @@ impl Store {
             bounded_source(&source, &target)?;
             let event = fm_calendar::normalize(account, &target.calendar, zone, &source)
                 .map_err(crate::calendar_store::calendar_error)?;
-            initial_event(&event, access, kind, intent_version)?;
+            if intent_version == 2
+                && matches!(kind, "delete" | "rsvp")
+                && self.calendar_lone_instance(&event)?
+            {
+                let mut single = event.clone();
+                single.series_id = None;
+                initial_event(&single, access, kind, intent_version)?;
+            } else {
+                initial_event(&event, access, kind, intent_version)?;
+            }
             let expected = crate::string(request, "expected_etag")?;
             if event.etag != expected {
                 return Err(err(
@@ -680,6 +689,16 @@ impl Store {
             return Err(err("stale_revision", "Calendar operation changed"));
         }
         self.calendar_live_status(account, request_id)
+    }
+
+    /// Whether `event` is one occurrence of a series this calendar does not
+    /// have, as when the user was invited to a single meeting of it. Such a copy
+    /// stands alone: there is no master to check it against.
+    pub(crate) fn calendar_lone_instance(&self, event: &Event) -> Result<bool> {
+        let Some(series) = &event.series_id else {
+            return Ok(false);
+        };
+        Ok(self.db.query_row("SELECT NOT EXISTS(SELECT 1 FROM calendar_visible_sources WHERE account=?1 AND calendar_id=?2 AND event_id=?3)",params![event.key.account,event.key.calendar,series],|r|r.get(0))?)
     }
 
     /// Freezes the dispatch for a single-occurrence edit or delete (intent
@@ -1273,7 +1292,15 @@ impl Store {
             if is_instance_dispatch(&lease.dispatch) {
                 json!({"id":target.event,"status":"cancelled","recurringEventId":lease.dispatch["occurrence"]["series_id"],"originalStartTime":lease.dispatch["original_start_provider"]})
             } else {
-                json!({"id":target.event,"status":"cancelled"})
+                // A lone instance keeps its series identity, so a series that
+                // arrives later still leaves this occurrence out.
+                let mut tombstone = json!({"id":target.event,"status":"cancelled"});
+                for field in ["recurringEventId", "originalStartTime"] {
+                    if let Some(value) = lease.dispatch["baseline"].get(field) {
+                        tombstone[field] = value.clone();
+                    }
+                }
+                tombstone
             }
         } else {
             outcome["source"].clone()
@@ -1522,13 +1549,14 @@ pub(crate) fn live_source_writable(access: Access) -> bool {
         Access::Writer | Access::Owner | Access::WriterWithoutPrivateAccess
     )
 }
-pub(crate) fn live_event_actions(event: &Event, access: Access, actor: &str) -> (bool, bool) {
+/// Whether the user may edit, delete and answer a single event, in that order.
+pub(crate) fn live_event_actions(event: &Event, access: Access, actor: &str) -> (bool, bool, bool) {
+    let allowed = |kind| initial_event(event, access, kind, 2).is_ok();
     let versioned = etag(&event.etag).is_ok();
     (
-        versioned && initial_event(event, access, "edit", 2).is_ok(),
-        versioned
-            && initial_event(event, access, "rsvp", 2).is_ok()
-            && live_self_attendee(event, actor).is_ok(),
+        versioned && allowed("edit"),
+        versioned && allowed("delete"),
+        versioned && allowed("rsvp") && live_self_attendee(event, actor).is_ok(),
     )
 }
 /// Finds the single attendee entry marked `self` whose email matches the
@@ -1551,15 +1579,18 @@ pub(crate) fn live_self_attendee<'a>(event: &'a Event, actor: &str) -> Result<&'
 /// Checks that `event` may be targeted by a `kind` write under intent
 /// `version`.
 ///
-/// Organizer rules: edits and deletes need the user's own organizer copy
-/// (`organizer.self`), while RSVP only needs a writable copy. Recurring
-/// masters are allowed only for version 4, and instances only for versions 3
-/// and 4. Cancelled, locked, special-type and unsupported-conference events
-/// are refused.
+/// An edit changes the event itself, so it needs the user's own organizer copy
+/// (`organizer.self`) of an ordinary, unlocked event whose meeting this client
+/// can preserve. A delete removes this calendar's copy whole and an RSVP changes
+/// only the user's own answer, so neither needs any of that; an RSVP still
+/// needs an ordinary event. Recurring masters are allowed only for version 4,
+/// and instances only for versions 3 and 4. Cancelled events are refused.
+/// Version 1 intents keep the rules they were written under.
 pub(crate) fn initial_event(event: &Event, access: Access, kind: &str, version: u64) -> Result<()> {
     if !matches!(access.for_event(event), Access::Writer | Access::Owner) {
         return Err(err("permission_denied", "This event copy is not writable"));
     }
+    let changes_event = kind == "edit" || (kind == "delete" && version == 1);
     if event.cancelled
         || (version != 4 && !event.recurrence.is_empty())
         || (!matches!(version, 3 | 4) && event.series_id.is_some())
@@ -1567,15 +1598,16 @@ pub(crate) fn initial_event(event: &Event, access: Access, kind: &str, version: 
             && (event.series_id.is_none()
                 || event.original_start.is_none()
                 || event.series_private.is_none()))
-        || event.source["locked"] == true
-        || !matches!(event.source["eventType"].as_str(), None | Some("default"))
+        || (changes_event && event.source["locked"] == true)
+        || ((changes_event || kind == "rsvp")
+            && !matches!(event.source["eventType"].as_str(), None | Some("default")))
     {
         return Err(err(
             "unsupported_operation",
             "Only ordinary events can be changed here",
         ));
     }
-    if kind != "rsvp"
+    if changes_event
         && ((version == 1
             && (!event.attendees.is_empty() || event.source["attendeesOmitted"] == true))
             || event.source["organizer"]["self"] != true)
@@ -1585,7 +1617,10 @@ pub(crate) fn initial_event(event: &Event, access: Access, kind: &str, version: 
             "This operation requires a supported organizer copy",
         ));
     }
-    if matches!(version, 2..=4) && !fm_calendar::ordinary_conference_supported(&event.source) {
+    if kind == "edit"
+        && matches!(version, 2..=4)
+        && !fm_calendar::ordinary_conference_supported(&event.source)
+    {
         return Err(err(
             "unsupported_operation",
             "This provider meeting cannot be safely modified",

@@ -483,9 +483,13 @@ fn live_action_projection_matches_supported_writes_roles_and_private_sources() {
                         | "other-self"
                         | "duplicate-self"
                 );
+            // Any event on a writable calendar can go; only ones without a
+            // version or shown through their series are left out here.
+            let delete = writable && !matches!(id, "recurring" | "no-etag");
             let rsvp = writable && matches!(id, "invitation" | "partial-self");
             assert_eq!(row["can_edit"], edit, "edit role={role:?} id={id}");
-            assert_eq!(row["can_delete"], edit, "delete role={role:?} id={id}");
+            assert_eq!(row["can_delete"], delete, "delete role={role:?} id={id}");
+            assert_eq!(row["organized"], id != "foreign-organizer");
             assert_eq!(row["can_rsvp"], rsvp, "RSVP role={role:?} id={id}");
         }
         if matches!(role, Access::Reader | Access::WriterWithoutPrivateAccess) {
@@ -847,4 +851,143 @@ fn accepted_write_expires_older_staging_without_losing_source_or_receipt() {
         &json!({"dateTime":"2026-09-12T10:00:00+01:00"}),
         &json!({"dateTime":"2026-09-12T09:00:00Z"})
     ));
+}
+
+/// An invitation to CAL from someone else, answered "accepted".
+fn invited() -> Value {
+    let mut source = event();
+    source["organizer"] = json!({"email":"host@example.test"});
+    source["attendees"] = json!([{"email":"host@example.test","organizer":true,"responseStatus":"accepted"},{"email":CAL,"self":true,"responseStatus":"accepted"}]);
+    source
+}
+fn day(store: &Store) -> Vec<Value> {
+    store
+        .calendar_combined(&json!({"from":"2026-09-12","to":"2026-09-13"}))
+        .unwrap()["events"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+#[test]
+fn someone_elses_event_can_be_deleted_and_answered_but_not_edited() {
+    let mut locked = invited();
+    locked["locked"] = true.into();
+    let mut meeting = invited();
+    meeting["conferenceData"]["conferenceSolution"]["key"]["type"] = "elsewhere".into();
+    let mut from_gmail = event();
+    from_gmail["eventType"] = "fromGmail".into();
+    for (source, answerable) in [
+        (invited(), true),
+        (locked, true),
+        (meeting, true),
+        (from_gmail, false),
+    ] {
+        let (_dir, mut store, account) = setup();
+        store.preferences_save(&json!({"request_id":"display-zone","expected_revision":0,"preferences":{"calendar_display_time_zone":"UTC"}})).unwrap();
+        publish(
+            &mut store,
+            &account,
+            vec![source.clone()],
+            CalendarSyncMode::Full,
+        );
+        let rows = day(&store);
+        assert_eq!(rows[0]["can_edit"], false);
+        assert_eq!(rows[0]["can_delete"], true);
+        assert_eq!(rows[0]["can_rsvp"], answerable);
+        let epoch = store.calendar_checkpoint(&account, CAL).unwrap()["permission_epoch"]
+            .as_i64()
+            .unwrap();
+        let mut edit = request("edit");
+        edit["fields"] = json!({"title":"After"});
+        store.calendar_live_prepare(&account, &edit).unwrap();
+        assert_eq!(
+            store
+                .calendar_live_claim(&account, "edit", 0, 1, epoch, Some(source.clone()))
+                .unwrap_err()
+                .code,
+            "unsupported_operation"
+        );
+        let lease = prepare(&mut store, &account, request("delete"), Some(source));
+        assert_eq!(lease.dispatch["kind"], "delete");
+        assert_eq!(lease.dispatch["if_match"], "v1");
+        store
+            .calendar_live_record_outcome(&lease, CalendarWriteOutcome::Deleted)
+            .unwrap();
+        store.calendar_live_publish(&lease).unwrap();
+        assert!(day(&store).is_empty());
+    }
+}
+#[test]
+fn one_occurrence_of_an_absent_series_stands_alone_until_the_series_arrives() {
+    let (_dir, mut store, account) = setup();
+    store.preferences_save(&json!({"request_id":"display-zone","expected_revision":0,"preferences":{"calendar_display_time_zone":"UTC"}})).unwrap();
+    let mut source = invited();
+    source["id"] = "lone".into();
+    source["recurringEventId"] = "series".into();
+    source["originalStartTime"] = json!({"dateTime":"2026-09-12T09:00:00Z"});
+    publish(
+        &mut store,
+        &account,
+        vec![source.clone()],
+        CalendarSyncMode::Full,
+    );
+    let rows = day(&store);
+    assert_eq!(rows[0]["can_edit"], false);
+    assert_eq!(rows[0]["can_delete"], true);
+    assert_eq!(rows[0]["can_rsvp"], true);
+    assert!(rows[0].get("recurring_selector").is_none());
+    let mut answer = request("rsvp");
+    answer["event_id"] = "lone".into();
+    answer["response"] = "tentative".into();
+    let lease = prepare(&mut store, &account, answer, Some(source.clone()));
+    assert_eq!(
+        lease.dispatch["body"]["attendees"][0]["responseStatus"],
+        "tentative"
+    );
+    source["attendees"][1]["responseStatus"] = "tentative".into();
+    source["etag"] = "v2".into();
+    store
+        .calendar_live_record_outcome(&lease, CalendarWriteOutcome::Accepted(source.clone()))
+        .unwrap();
+    store.calendar_live_publish(&lease).unwrap();
+    let mut delete = request("delete");
+    delete["event_id"] = "lone".into();
+    delete["expected_etag"] = "v2".into();
+    let lease = prepare(&mut store, &account, delete, Some(source.clone()));
+    store
+        .calendar_live_record_outcome(&lease, CalendarWriteOutcome::Deleted)
+        .unwrap();
+    store.calendar_live_publish(&lease).unwrap();
+    assert!(day(&store).is_empty());
+    // The series comes later: its other days show, the deleted one stays gone.
+    let mut series = invited();
+    series["id"] = "series".into();
+    series["recurrence"] = json!(["RRULE:FREQ=DAILY;COUNT=3"]);
+    publish(
+        &mut store,
+        &account,
+        vec![series.clone()],
+        CalendarSyncMode::Delta,
+    );
+    assert!(day(&store).is_empty());
+    let rows = store
+        .calendar_combined(&json!({"from":"2026-09-12","to":"2026-09-16"}))
+        .unwrap();
+    assert_eq!(rows["events"].as_array().unwrap().len(), 2);
+    // With its series here, an occurrence is changed through the series.
+    let mut delete = request("delete");
+    delete["request_id"] = "bare".into();
+    delete["event_id"] = "lone".into();
+    delete["expected_etag"] = "v2".into();
+    store.calendar_live_prepare(&account, &delete).unwrap();
+    let epoch = store.calendar_checkpoint(&account, CAL).unwrap()["permission_epoch"]
+        .as_i64()
+        .unwrap();
+    assert_eq!(
+        store
+            .calendar_live_claim(&account, "bare", 0, 1, epoch, Some(source))
+            .unwrap_err()
+            .code,
+        "unsupported_operation"
+    );
 }

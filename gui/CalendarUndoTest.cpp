@@ -51,13 +51,23 @@ static void run() {
     await([&] { return backend.m_socket.state() == QLocalSocket::ConnectedState; }, "cached connection");
     bool hello = false; backend.request("hello", {}, {{"token", "synthetic-operation-token"}}, [&](auto, bool ok) { hello = ok; }); await([&] { return hello; }, "cached authentication");
     QList<QJsonObject> writes; QJsonObject lastOperation; qint64 dispatchedAt = 0; QString outcome = "acknowledged"; int reconciliations = 0;
+    bool publishMoves = false;
+    const auto applyMove = [&](const QJsonObject &p) {
+        for (auto value : raw) {
+            auto row = value.toObject(); if (row["event_id"] != p["event_id"] || row["account"] != "fixture-account") continue;
+            for (const auto field : {"start", "end"}) row[field] = p["fields"].toObject()[field];
+            row["etag"] = "v2"; value = row;
+        }
+    };
     fixture.customRequest = [&](QLocalSocket *peer, const QJsonObject &request) {
         const auto method = request["method"].toString(), id = request["id"].toString(); const auto p = request["params"].toObject();
         if (method == "google_calendar_write") {
             writes.append(request); dispatchedAt = backend.m_actionClock.elapsed();
-            lastOperation = {{"request_id", p["request_id"]}, {"kind", "delete"}, {"state", outcome}, {"revision", 2}, {"account", request["account"]},
+            lastOperation = {{"request_id", p["request_id"]}, {"kind", p["kind"]}, {"state", outcome}, {"revision", 2}, {"account", request["account"]},
                 {"target", QJsonObject{{"account", request["account"]}, {"calendar", p["calendar_id"]}, {"event_id", p["event_id"]}}}};
-            if (outcome == "acknowledged") for (int i = int(raw.size()) - 1; i >= 0; --i) if (raw[i].toObject()["event_id"] == p["event_id"] && raw[i].toObject()["account"] == request["account"]) raw.removeAt(i);
+            if (outcome == "acknowledged" && p["kind"] == "delete") for (int i = int(raw.size()) - 1; i >= 0; --i) if (raw[i].toObject()["event_id"] == p["event_id"] && raw[i].toObject()["account"] == request["account"]) raw.removeAt(i);
+            // Google accepts a move before the refreshed copy shows it.
+            if (outcome == "acknowledged" && p["kind"] == "edit" && publishMoves) applyMove(p);
             peer->write(reply(id, lastOperation)); return true;
         }
         if (method == "google_calendar_reconcile") { require(p["request_id"] == lastOperation["request_id"], "recovery retains exact request"); ++reconciliations; lastOperation["state"] = "reconciled"; peer->write(reply(id, lastOperation)); return true; }
@@ -152,6 +162,58 @@ ApplicationWindow { width:1100;height:800;visible:true;color:Theme.bg
     require(backend.queueCalendarDeletion(datedRequest, datedResolved).isEmpty(), "all-day following deletion queues");
     require(backend.events().size() == 1 && backend.events()[0].toMap()["id"] == "dated-earlier-moved", "following uses original date and keeps earlier moved exception");
     backend.activateActionToast(); require(backend.events().size() == 3, "all-day spans restored by Undo");
+    // Moving: shown at once, one write after the Undo time, kept until Google's copy shows it.
+    {
+        raw = {QJsonObject::fromVariantMap(event("move")), QJsonObject::fromVariantMap(event("other"))}; publish();
+        const auto shown = [&](const QString &id) { for (const auto &v : backend.events()) if (v.toMap()["event_id"] == id) return v.toMap(); return QVariantMap{}; };
+        const auto sent = writes.size();
+        require(shown("move")["columns"] == 2, "the event starts beside the other one");
+        require(backend.moveCalendarEvent(shown("move"), 0, 120, 120).isEmpty(), "a move is held");
+        require(shown("move")["time_display"] == "11:00" && shown("move")["columns"] == 1 && shown("other")["columns"] == 1 && shown("move")["move_adjustable"] == true
+            && shown("move")["can_edit"] == false && writes.size() == sent, "it shows at its new time at once, unsent, with the layout reflowed");
+        require(backend.todayEvents().size() == 2 && backend.actionToast()["text"] == "Moved “Review move” to Tue 15 Sep, 11:00" && backend.actionToast()["action_label"] == "Undo", "the timeline agrees and the toast offers Undo");
+        backend.activateActionToast(); require(shown("move")["time_display"] == "09:00" && backend.m_calendarDeletions.isEmpty() && writes.size() == sent, "Undo puts it back without a write");
+        // A second drag changes the same held move; dragging back drops it.
+        require(backend.moveCalendarEvent(shown("move"), 0, 60, 60).isEmpty() && backend.moveCalendarEvent(shown("move"), 0, 0, 30).isEmpty(), "a held move can be adjusted");
+        require(backend.m_calendarDeletions.size() == 1 && shown("move")["time_display"] == "10:00" && shown("move")["end_display"] == "11:30" && backend.actionToast()["text"] == "Changed “Review move” to 10:00 – 11:30", "both changes are one held write");
+        require(backend.moveCalendarEvent(shown("move"), 0, -60, -90).isEmpty() && backend.m_calendarDeletions.isEmpty(), "dragging it back leaves nothing to send");
+        // Sent once, times only, and held until the newer version arrives.
+        backend.m_calendarUndoMs = 60; outcome = "acknowledged";
+        require(backend.moveCalendarEvent(shown("move"), 0, 30, 30).isEmpty(), "queue a move to send");
+        await([&] { return writes.size() == sent + 1 && backend.m_calendarWrites == 0 && backend.m_inFlight.isEmpty(); }, "the move is sent once");
+        const auto params = writes.last()["params"].toObject(), fields = params["fields"].toObject();
+        require(params["kind"] == "edit" && params["expected_etag"] == "v1" && fields["start"] == "2026-09-15T09:30:00-04:00" && fields["end"] == "2026-09-15T10:30:00-04:00"
+            && fields.keys() == QStringList({"all_day", "end", "start", "time_zone"}), "only the times are sent, against the version that was dragged");
+        require(shown("move")["time_display"] == "09:30" && shown("move")["move_adjustable"] == false && !backend.moveCalendarEvent(shown("move"), 0, 30, 30).isEmpty(), "an accepted move stays shown and locked until the refresh");
+        applyMove(params); publish(); await([&] { return backend.m_calendarDeletions.isEmpty(); }, "the refreshed event ends the hold");
+        require(shown("move")["time_display"] == "09:30" && shown("move")["can_edit"] == true, "the refreshed event takes over in place");
+        // A refused or unknown outcome puts it back and points to Activity.
+        outcome = "unknown"; require(backend.moveCalendarEvent(shown("other"), 1, 0, 0).isEmpty() && shown("other").isEmpty(), "a move to another day leaves this one");
+        await([&] { return backend.m_calendarWrites == 0 && backend.actionToast()["action"] == "calendar_activity"; }, "an unconfirmed move is reported");
+        require(shown("other")["time_display"] == "09:00", "it returns to where Google last had it"); outcome = "acknowledged";
+        backend.m_calendarUndoMs = 6000;
+        // A daylight-saving gap has no such time; a move across a change keeps its length.
+        auto night = event("night"); night["start"] = "2026-03-07T07:30:00Z"; night["end"] = "2026-03-07T08:30:00Z";
+        require(backend.calendarShift(night, 1, 0, 0).isEmpty() && backend.calendarShift(night, 1, -60, -60)["end"] == "2026-03-08T03:30:00-04:00", "clock changes are respected");
+        // A series moves in time only, on every occurrence shown.
+        auto first = recurring; first["title"] = "Daily"; first["id"] = "first"; auto second = later; second["id"] = "second";
+        raw = {QJsonObject::fromVariantMap(first), QJsonObject::fromVariantMap(second)}; publish();
+        backend.m_calendarView = "week"; publish();
+        auto master = row("series"); const auto origin = master; master["event_id"] = "series"; master["can_edit"] = true;
+        master["recurring_context"] = QVariantMap{{"scope", "series"}, {"series_id", "series"}, {"expected_master_etag", "v1"}};
+        master["occurrence_ui_context"] = QVariantMap{{"source", encoded(origin)}, {"authority", encoded(backend.calendarOccurrenceContext("fixture-account", "calendar"))}};
+        require(!backend.moveCalendarEvent(master, 1, 0, 0).isEmpty() && backend.m_calendarDeletions.isEmpty(), "a series is not moved to another day");
+        require(backend.moveCalendarEvent(master, 0, 60, 60).isEmpty(), "a series changes its time");
+        require(backend.events().size() == 2 && backend.events()[0].toMap()["time_display"] == "10:00" && backend.events()[1].toMap()["time_display"] == "10:00" && backend.events()[1].toMap()["move_adjustable"] == false, "every occurrence shows the new time");
+        backend.activateActionToast(); require(backend.events()[1].toMap()["time_display"] == "09:00", "Undo restores the series");
+        auto one = origin; one["event_id"] = "instance"; one["etag"] = "instance-v1"; one["can_edit"] = true; one["occurrence_ui_context"] = master["occurrence_ui_context"];
+        one["recurring_context"] = QVariantMap{{"scope", "occurrence"}, {"series_id", "series"}, {"expected_master_etag", "v1"}, {"original_start", original}};
+        require(backend.moveCalendarEvent(one, 2, 0, 0).isEmpty() && backend.events().size() == 2 && backend.events()[1].toMap()["date"] == "2026-09-17" && backend.events()[0].toMap()["date"] == "2026-09-16", "one occurrence moves alone");
+        backend.cancelQueuedCalendarDeletions(); require(backend.m_calendarDeletions.isEmpty() && backend.events()[0].toMap()["date"] == "2026-09-15", "closing or disconnecting cancels an unsent move");
+        backend.m_calendarView = "day";
+        // The writes below are counted from here.
+        writes.resize(2);
+    }
     // Fresh-source and authority changes cancel before dispatch; navigation alone does not.
     raw = {QJsonObject::fromVariantMap(event("final"))}; publish(); const auto final = row("final");
     require(backend.queueCalendarDeletion(params(final, "authority-change"), final).isEmpty(), "queue before authority change"); ++backend.m_calendarAuthorityEpoch; backend.advanceCalendarDeletions(); require(backend.m_calendarDeletions.isEmpty() && writes.size() == 2, "authority change cancels unsent deletion");

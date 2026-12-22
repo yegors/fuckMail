@@ -960,8 +960,8 @@ void GuiSelfTest::step() {
                     || source["account"].toString() != "windscribe" || source["calendar_id"].toString() != "primary"
                     || source["location"].toString() != "Fixture room" || source["description"].toString() != "Human calendar edit — Montréal 日本語"
                     || source["conference_url"].toString() != "https://example.test/meeting" || source["time_zone"].toString() != "America/Toronto"
-                    || QDateTime::fromString(source["start"].toString(),Qt::ISODate).toUTC()!=QDateTime::fromString("2026-09-11T19:30:00Z",Qt::ISODate)
-                    || QDateTime::fromString(source["end"].toString(),Qt::ISODate).toUTC()!=QDateTime::fromString("2026-09-11T20:00:00Z",Qt::ISODate)
+                    || QDateTime::fromString(source["start"].toString(),Qt::ISODate).toUTC()!=QDateTime::fromString("2026-09-11T20:00:00Z",Qt::ISODate)
+                    || QDateTime::fromString(source["end"].toString(),Qt::ISODate).toUTC()!=QDateTime::fromString("2026-09-11T20:30:00Z",Qt::ISODate)
                     || source["all_day"]!=false || source["recurring"]!=false || source["busy_only"]!=false || source["read_only"]!=false
                     || source["can_edit"]!=true || source["can_rsvp"]!=true || source["attendees"].toArray()!=attendees
                     || source["etag"].toString().isEmpty() || source["etag"].toString()!=m_calendarResult["etag"].toString()

@@ -92,6 +92,7 @@ Popup {
     readonly property string recurringScope: (editEvent.recurring_context || {}).scope || ""
     readonly property bool occurrence: !!editEvent.occurrence || recurringScope.length > 0
     readonly property bool following: recurringScope === "following"
+    readonly property string deleteLabel: recurringScope === "series" ? "Delete series" : following ? "Delete following" : occurrence ? "Delete this" : "Delete"
     function scopeLabel() { return {occurrence:"This occurrence",series:"Entire series",following:"This and following"}[recurringScope] || "This occurrence" }
     function recoveryAction() { return ["prepared", "ready"].indexOf(operationState) >= 0 || (operationState === "partial" && operationCanResume) ? "resume" : operationState === "unknown" ? "reconcile" : "check" }
     function followingText() { return editEvent.following_notice || "Google resets exceptions from this occurrence onward. Earlier exceptions stay unchanged. If this event uses Google Meet, the replacement series gets a new meeting." }
@@ -154,7 +155,7 @@ Popup {
     // the title while it moves cannot shift the rest of the window.
     property real slideOffset: 0
     x: parent.width - width + slideOffset; y: Theme.headerHeight + (timelineAtTop ? timelineInset : 0); modal: false; dim: false; focus: true
-    closePolicy: saving ? Popup.NoAutoClose : Popup.CloseOnEscape
+    closePolicy: saving || unsaved ? Popup.NoAutoClose : Popup.CloseOnEscape
     background: Rectangle { color: Theme.surface; layer.enabled: GraphicsInfo.api !== GraphicsInfo.Software; layer.effect: MultiEffect { shadowEnabled: true; shadowColor: Theme.shadowAlpha(.45); shadowBlur: .8; shadowHorizontalOffset: -12 } Rectangle { width: 1; height: parent.height; color: Theme.controlBorder } }
     enter: Transition {
         NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.ms(200); easing.type: Easing.OutCubic }
@@ -191,6 +192,21 @@ Popup {
         else endTime.text = hm(end)
         titleField.forceActiveFocus()
     }
+    // What the user has typed or chosen. Times count only on an existing event:
+    // a new one gets them from where it was started.
+    readonly property string typedState: JSON.stringify([titleField.text, locationField.text, notesField.text, conferenceField.text, conferenceChange,
+        guestAddresses, attendeeField.text, reminderField.currentIndex, availabilityField.currentIndex, recurrenceTouched, editEvent.event_id ? timeFields() : null])
+    property string openedState: ""
+    readonly property bool unsaved: opened && !saving && !unknownOutcome && typedState !== openedState
+    property var afterLeaving: null
+    // Closes the editor, then runs `next`. Unsaved fields ask first.
+    function leave(next) {
+        if (saving) return
+        if (unsaved) { afterLeaving = next || null; discardConfirmation.open(); return }
+        close()
+        if (next) next()
+    }
+    function openEvent(event) { leave(function() { editor.editEvent = event; editor.openForDate(event.start.slice(0, 10)) }) }
     Shortcut { sequence: "Ctrl+Return"; enabled: editor.opened && editor.activeFocus && !editor.saving && editor.actionReady && (editor.unknownOutcome || (!editor.staleRevision && editor.formReady)); onActivated: editor.save() }
     Shortcut { sequence: "Meta+Return"; enabled: editor.opened && editor.activeFocus && !editor.saving && editor.actionReady && (editor.unknownOutcome || (!editor.staleRevision && editor.formReady)); onActivated: editor.save() }
     onOpened: {
@@ -199,7 +215,7 @@ Popup {
         formScroll.contentItem.contentY = 0
         Qt.callLater(function() { if (editor.opened) { formScroll.contentItem.contentY = 0; if (editor.editEvent.recurring_action === "delete") deleteConfirmation.open() } })
     }
-    onAboutToHide: { occurrenceRead.invalidate(); followingConfirmation.close(); deleteConfirmation.close() }
+    onAboutToHide: { occurrenceRead.invalidate(); followingConfirmation.close(); deleteConfirmation.close(); discardConfirmation.close() }
     function openForDate(date) {
         occurrenceRead.invalidate()
         titleField.text = editEvent.title || ""
@@ -231,7 +247,7 @@ Popup {
         recurrenceTouched = false; repeatFrequency.currentIndex = 0; repeatInterval.text = "1"; repeatCount.text = ""
         repeatDays = [new Date(startDate.text + "T12:00:00").getDay()]; repeatEnd.currentIndex = 0; repeatUntil.text = shiftDate(startDate.text, 84)
         operationCanResume = false
-        saving = false; unknownOutcome = false; operationState = ""; operationRevision = -1; staleRevision = false; latestEvent = ({}); submittedRequest = ({}); feedback = ""; requestId = ""; submittedFields = ""; open()
+        saving = false; unknownOutcome = false; operationState = ""; operationRevision = -1; staleRevision = false; latestEvent = ({}); submittedRequest = ({}); feedback = ""; requestId = ""; submittedFields = ""; openedState = typedState; open()
     }
     property bool sameDayEnd: true
     readonly property bool showSameDay: sameDayEnd && !allDay.checked && endDate.text === startDate.text
@@ -361,14 +377,15 @@ Popup {
     }
     contentItem: ColumnLayout {
         property bool blocksWorkspaceShortcuts: true
+        Keys.onEscapePressed: function(event) { if (editor.unsaved) editor.leave(); else event.accepted = false }
         spacing: 0
         RowLayout {
             Layout.fillWidth: true; Layout.leftMargin: 20; Layout.rightMargin: 14; Layout.preferredHeight: 56
             Text { text: editor.occurrence ? editor.scopeLabel() : editor.editEvent.event_id ? "Edit event" : "New event"; color: Theme.text; font.family: Theme.fontFamily; font.pointSize: Theme.fontPoints(12); font.weight: Font.Medium }
             Item { Layout.fillWidth: true }
-            FmButton { objectName: "eventDeleteButton"; visible: editor.live && editor.editEvent.can_delete === true && !editor.unknownOutcome; text: editor.occurrence ? "Cancel" : "Delete"; implicitHeight: 28; font.pointSize: Theme.fontPoints(11.5); enabled: !editor.saving && !occurrenceRead.busy && editor.occurrenceReady && editor.accountReady && editor.sourceReady; tip: editor.occurrence ? "Cancel: " + editor.scopeLabel() : "Delete this event from Google Calendar"; onClicked: deleteConfirmation.open() }
+            FmButton { objectName: "eventDeleteButton"; visible: editor.live && editor.editEvent.can_delete === true && !editor.unknownOutcome; text: editor.deleteLabel; implicitHeight: 28; font.pointSize: Theme.fontPoints(11.5); enabled: !editor.saving && !occurrenceRead.busy && editor.occurrenceReady && editor.accountReady && editor.sourceReady; tip: editor.occurrence ? "Delete: " + editor.scopeLabel() : "Delete this event from Google Calendar"; onClicked: deleteConfirmation.open() }
             FmButton { objectName: "eventAbandonButton"; visible: editor.canAbandon; text: "Abandon"; implicitHeight: 28; font.pointSize: Theme.fontPoints(11.5); enabled: !editor.saving; tip: "Abandon the recorded change and retain these form fields"; onClicked: abandonConfirmation.open() }
-            FmButton { iconName: "close"; iconSize: 12; implicitWidth: 28; implicitHeight: 28; leftPadding: 0; rightPadding: 0; foreground: hovered ? Theme.text : Theme.inkAlpha(.6); enabled: !editor.saving; tip: "Close — Esc"; onClicked: editor.close() }
+            FmButton { iconName: "close"; iconSize: 12; implicitWidth: 28; implicitHeight: 28; leftPadding: 0; rightPadding: 0; foreground: hovered ? Theme.text : Theme.inkAlpha(.6); enabled: !editor.saving; tip: "Close — Esc"; onClicked: editor.leave() }
         }
         Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.line }
         ScrollView {
@@ -618,12 +635,20 @@ Popup {
         id: deleteConfirmation; objectName: "eventDeleteConfirmation"
         property var capturedEvent: ({})
         onAboutToShow: capturedEvent = Object.assign({}, editor.editEvent)
-        title: editor.occurrence ? "Cancel " + editor.scopeLabel().toLowerCase() + "?" : "Delete event?"
-        message: (editor.recurringScope.length ? "Cancel “" + (editor.editEvent.title || "this event") + "” for " + editor.scopeLabel().toLowerCase() + "? " + (editor.following ? editor.followingText() : "") : editor.occurrence ? "Cancel only the occurrence of “" + (editor.editEvent.title || "this event") + "” originally scheduled for " + (((editor.editEvent.occurrence || {}).original_start || {}).date || ((editor.editEvent.occurrence || {}).original_start || {}).instant || "") + "? Other occurrences remain unchanged." : "Remove “" + (editor.editEvent.title || "this event") + "” from Google Calendar?") + " Google may notify guests. You can undo for a few seconds afterwards."
+        title: editor.occurrence ? "Delete " + editor.scopeLabel().toLowerCase() + "?" : "Delete event?"
+        message: (editor.recurringScope.length ? "Delete “" + (editor.editEvent.title || "this event") + "” for " + editor.scopeLabel().toLowerCase() + "? " + (editor.following ? editor.followingText() : "") : editor.occurrence ? "Delete only the occurrence of “" + (editor.editEvent.title || "this event") + "” originally scheduled for " + (((editor.editEvent.occurrence || {}).original_start || {}).date || ((editor.editEvent.occurrence || {}).original_start || {}).instant || "") + "? Other occurrences remain unchanged." : "Remove “" + (editor.editEvent.title || "this event") + "” from Google Calendar?") + " Google may notify guests. You can undo for a few seconds afterwards."
         destructive: true
-        actionText: editor.recurringScope === "series" ? "Cancel series" : editor.following ? "Cancel following" : editor.occurrence ? "Cancel occurrence" : "Delete"
+        actionText: editor.deleteLabel
         actionObjectName: "eventConfirmDelete"
         onAccepted: editor.deleteEventConfirmed(true, capturedEvent)
+    }
+    FmConfirmDialog {
+        id: discardConfirmation; objectName: "eventDiscardConfirmation"
+        title: editor.editEvent.event_id ? "Discard your changes?" : "Discard this event?"
+        message: editor.editEvent.event_id ? "Your changes to “" + (editor.editEvent.title || "this event") + "” haven't been saved." : "It hasn't been added to your calendar."
+        actionText: "Discard"; actionObjectName: "eventConfirmDiscard"; cancelObjectName: "eventKeepEditing"; destructive: true
+        onAccepted: { const next = editor.afterLeaving; editor.afterLeaving = null; editor.close(); if (next) next() }
+        onRejected: editor.afterLeaving = null
     }
     FmConfirmDialog {
         id: followingConfirmation; objectName: "eventFollowingConfirmation"

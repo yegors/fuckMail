@@ -15,7 +15,8 @@ QtObject {
         {name:"Calendar",scope:"calendar",rows:[
             {id:"day",label:"Day view",key:"D"},{id:"week",label:"Week view",key:"W"},{id:"month",label:"Month view",key:"M"},
             {id:"agenda",label:"Agenda view",key:"A"},{id:"back",label:"Previous",key:"Left"},{id:"fwd",label:"Next",key:"Right"},
-            {id:"today",label:"Today",key:"T"},{id:"newEv",label:"New event",key:"N"}]},
+            {id:"today",label:"Today · this week · this month",key:"T"},{id:"newEv",label:"New event",key:"N"},
+            {id:"weeks",label:"Month: previous · next week",key:"Up · Down",fixed:true},{id:"deleteEv",label:"Delete the open event",key:"Delete",fixed:true}]},
         {name:"Everywhere",scope:"all",rows:[
             {id:"view",label:"Mail · Calendar",key:"V"},{id:"settings",label:"Settings",key:","},{id:"undo",label:"Undo",key:"Z"},
             {id:"send",label:"Send the message · save the event",key:"Ctrl+Return",fixed:true},{id:"close",label:"Close or cancel",key:"Esc",fixed:true}]}]

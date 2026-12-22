@@ -11,7 +11,8 @@ Rectangle {
     property string view: "mail"
     function key(id) { return ShortcutRegistry.label(ShortcutRegistry.sequence(id, backend.preferences)).toLowerCase() }
     readonly property var hints: view === "settings" ? [["esc", "close"]]
-        : view === "calendar" ? [[key("day"), "day"], [key("week"), "week"], [key("month"), "month"], [key("back") + " " + key("fwd"), "move"], [key("today"), "today"], [key("newEv"), "new event"]]
+        : view === "calendar" ? [[key("day"), "day"], [key("week"), "week"], [key("month"), "month"], [key("back") + " " + key("fwd"), "move"]].concat(backend.calendarView === "month" ? [["↑ ↓", "scroll weeks"]] : [],
+            [[key("today"), backend.calendarView === "week" ? "this week" : backend.calendarView === "month" ? "this month" : "today"], [key("newEv"), "new event"]])
         : [[key("next") + " " + key("prev"), "move"], [key("done"), "done"], [key("delay"), "delay"], [key("reply"), "reply"], [key("replyAll"), "reply all"],
            [key("forward"), "forward"], [key("unread"), "unread"], [key("scopes"), "folders"], [key("search"), "search"]]
     readonly property var everywhere: [[key("view"), view === "calendar" ? "mail" : "calendar"], [key("settings"), "settings"], ["~", "console"]]
