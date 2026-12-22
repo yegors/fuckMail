@@ -502,7 +502,9 @@ Item {
         // The part of the view they cover while docked.
         readonly property real cover: height - 13 + 12 + noteRoom
         implicitHeight: footerButtons.implicitHeight + 25
-        z: 1
+        // Over the messages while docked. In its place it is part of the thread,
+        // so an open reply floating past covers it.
+        z: docked ? 1 : 0
         transform: Translate { y: footer.docked ? -footer.sunk : 0 }
         Rectangle {
             visible: footer.docked

@@ -1433,6 +1433,23 @@ class MailSelectionTest {
             auto *panel=find(window->contentItem(),"replyPanel"); await([&]{return mail->property("replyOpen").toBool() && (panel=find(window->contentItem(),"replyPanel"));},"a docked Reply opens the reply");
             auto *reveal=window->findChild<QObject*>("replyReveal"); await([&]{return !reveal->property("running").toBool();},"the reply comes into view");
             require(!actions->property("docked").toBool(),"an open reply has the reader's foot to itself"); shot("docked-reply-open");
+            // The row is then part of the thread, so the floating reply covers it as
+            // the two pass: hiding the row changes nothing where they meet.
+            // The list takes the focus so that no caret blinks between two frames.
+            find(window->contentItem(),"conversationList")->forceActiveFocus(); settle(20);
+            int met=0; bool crossed=false;
+            for (double y=0, end=reader->property("contentHeight").toDouble()-reader->height(); y<=end; y+=15) {
+                reader->setProperty("contentY",y); settle(8);
+                const auto row=actions->mapRectToScene(QRectF(0,0,actions->width(),actions->height())), over=panel->mapRectToScene(QRectF(0,0,panel->width(),panel->height()));
+                const auto shared=row.intersected(over).intersected(reader->mapRectToScene(QRectF(0,0,reader->width(),reader->height())));
+                if (shared.height()<4) continue;
+                ++met; const auto with=window->grabWindow();
+                if (!crossed && row.top()+40<over.top()) { crossed=true; shot("reply-over-buttons"); }
+                actions->setOpacity(0); const auto without=window->grabWindow(); actions->setOpacity(1);
+                const auto scale=with.devicePixelRatio(); const QRect area=QRectF(shared.topLeft()*scale,shared.size()*scale).toRect().adjusted(2,2,-2,-2);
+                require(with.copy(area)==without.copy(area),"the buttons never show through an open reply");
+            }
+            require(met>3 && crossed,"the reply passes over the buttons as the thread scrolls");
             QMetaObject::invokeMethod(mail,"setReplyOpen",Q_ARG(QVariant,false)); reader->setProperty("contentY",0); settle(20);
             require(actions->property("docked").toBool(),"closing it brings the buttons back");
             h.backend.m_conversation=thread; emit h.backend.conversationChanged(); window->setHeight(windowHeight);
