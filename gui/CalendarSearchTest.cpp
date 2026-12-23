@@ -532,13 +532,15 @@ class CalendarSearchTest {
         syncAccessible->actionInterface()->doAction(QAccessibleActionInterface::pressAction());
         await([&]{return h.methods.count("google_sync_refresh") == refreshes + 1 && !h.backend.m_googleSyncChanging.contains("personal");}, "calendar-only Sync sends refresh RPC");
         require(h.backend.publishAccounts(h.backend.m_allAccounts), "restore mail and Calendar account model"); emit h.backend.accountsChanged();
+        // A sync answer still on its way carries the state from before a change made here and
+        // would undo it, so each change waits for that answer first.
+        const auto syncAnswered=[&]{await([&]{return !h.backend.m_googleSyncPolling;}, "the sync answer on its way arrives");};
+        syncAnswered();
         auto row=h.backend.m_googleSync["personal"].toMap(); row["credential_access_required"]=false;
         row["progress"]=QVariantMap{{"mail","running"}}; h.backend.m_googleSync["personal"]=row; emit h.backend.googleSyncChanged();
         require(sync->property("text").toString() == "Syncing" && sync->property("tip").toString().contains("Last successful mail sync: "), "running label matches the design; the tip keeps the previous successful time");
         // Clicking back into the app wakes the sync this window runs, once per 10 s,
         // never an account it does not sync.
-        // The refresh above asks for the state again; its answer would replace what is set here.
-        await([&]{return !h.backend.m_googleSyncPolling;}, "the refresh's state arrives");
         row=h.backend.m_googleSync["personal"].toMap(); row["owned"]=true; h.backend.m_googleSync["personal"]=row;
         h.backend.m_googleSync["workspace"]=QVariantMap{{"account","workspace"},{"active",true},{"owned",false}};
         const auto beforeWake=h.methods.count("google_sync_refresh");
@@ -552,12 +554,12 @@ class CalendarSearchTest {
         h.backend.applicationActivated();
         QElapsedTimer settleWake; settleWake.start(); while (settleWake.elapsed() < 100) QCoreApplication::processEvents();
         require(h.methods.count("google_sync_refresh")==beforeWake+1, "a second activation within 10 s does not wake it again");
-        h.backend.m_lastActivationWake-=10001;
+        h.backend.m_lastActivationWake-=10001; syncAnswered();
         row["credential_access_required"]=true; h.backend.m_googleSync["personal"]=row;
         h.backend.applicationActivated();
         settleWake.restart(); while (settleWake.elapsed() < 100) QCoreApplication::processEvents();
         require(h.methods.count("google_sync_refresh")==beforeWake+1, "an account waiting on keychain access is not woken");
-        row["credential_access_required"]=false; h.backend.m_googleSync["personal"]=row;
+        syncAnswered(); row["credential_access_required"]=false; h.backend.m_googleSync["personal"]=row;
         h.backend.applicationActivated();
         await([&]{return h.methods.count("google_sync_refresh")==beforeWake+2;}, "activation after 10 s wakes it again");
         h.backend.m_googleSync.remove("workspace"); emit h.backend.googleSyncChanged();

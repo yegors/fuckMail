@@ -2856,3 +2856,10 @@ The platform jobs of the native workflow had been red on main since November, wh
 - **Found, tests.** The walkthrough clicked while the launch splash still covered the window, or where an item was before its layout ran; it now waits for the splash and clicks only what a drawn frame shows at rest. It also raced a row that folds away after 190 ms, a search's 25 ms delay and a read still being saved. `gui-calendar-search` set sync state by hand while an earlier answer could still replace it. `gui-debug-console` timed a 200 ms slide by the clock; it still allows 300 ms, but no longer counts time the whole process was paused.
 - **Found, `rust-test-build`.** Every test binary repeated the shipped programs' link-time optimization. Release tests now use a `release-test` profile without it, at the same optimization level: with dependencies cached the build took 119 s instead of 332 s side by side. The 900 s limit is unchanged, and shipped programs are built as before.
 - **Not changed.** The advisories job is separate work.
+
+## D237 — The calendar search test's stale sync answer (2026-12-23T21:30:00Z)
+
+D236 closed only half of this one: with its fix in, `gui-calendar-search` still failed one of three Windows runs at "activation wakes the owned account's sync".
+
+- **Found.** The test waited for the sync answer on its way, but only after it had cleared the account's keychain hold. An answer written before that put the hold back, and an account on hold is rightly not woken. Forcing that order gives the exact Windows message every time. That the Windows runs hit this order is inferred.
+- **Changed.** The test waits for the answer before each change it makes to the sync state. No product change; no check or limit is loosened.
