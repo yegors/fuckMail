@@ -171,6 +171,11 @@ MailBackend::MailBackend(QString profile, QString engine, QObject *parent, bool 
     tickClock();
     m_calendarPrefetchTimer.setSingleShot(true); m_calendarPrefetchTimer.setInterval(250);
     connect(&m_calendarPrefetchTimer, &QTimer::timeout, this, &MailBackend::prefetchCalendarWindows);
+    m_calendarScrollTimer.setSingleShot(true); m_calendarScrollTimer.setInterval(150);
+    connect(&m_calendarScrollTimer, &QTimer::timeout, this, [this] {
+        if (!m_calendarReady) requestVisibleCalendar();
+        refreshCalendarMailActivity();
+    });
     m_navigationSaveTimer.setSingleShot(true); m_navigationSaveTimer.setInterval(800);
     connect(&m_navigationSaveTimer, &QTimer::timeout, this, &MailBackend::savePreferences);
     m_socket.setReadBufferSize(maxFrame + 1);
@@ -180,6 +185,13 @@ MailBackend::MailBackend(QString profile, QString engine, QObject *parent, bool 
     connect(&m_socket, &QLocalSocket::connected, this, [this] {
         QString trustError;
         if (!verifyEnginePeer(m_socket.socketDescriptor(), m_enginePid, trustError)) {
+            // A new engine may have replaced a killed one since its discovery
+            // was read. It removes the old file before it listens, so the file
+            // then differs and the connect timer checks the new one in full.
+            // An unchanged file means an unexpected process, which is final.
+            QString changed;
+            const auto now = readPrivateDiscovery(m_profile, changed);
+            if (now["pid"].toInteger() != m_enginePid || now["token"].toString() != m_token) { m_socket.abort(); return; }
             m_connectTimer.stop(); fail(trustError); m_socket.abort(); return;
         }
         request("hello", {}, {{"token", m_token}, {"client", "gui"}}, [this](auto result, bool ok) {
@@ -292,7 +304,7 @@ MailBackend::~MailBackend() {
     // A fatal GUI exit may destroy a still-connected backend. Detach callbacks
     // before member destruction: QLocalSocket::~QLocalSocket can emit signals
     // after the pending-request maps and buffers have already been destroyed.
-    for (auto timer : {&m_clockTimer, &m_connectTimer, &m_pollTimer, &m_searchTimer, &m_draftTimer, &m_viewTimer, &m_notificationTimer, &m_actionTimer, &m_calendarMailActivityTimer, &m_calendarPrefetchTimer, &m_navigationSaveTimer, &m_remoteSearchTimer, &m_googleSendWaitTimer}) {
+    for (auto timer : {&m_clockTimer, &m_connectTimer, &m_pollTimer, &m_searchTimer, &m_draftTimer, &m_viewTimer, &m_notificationTimer, &m_actionTimer, &m_calendarMailActivityTimer, &m_calendarPrefetchTimer, &m_calendarScrollTimer, &m_navigationSaveTimer, &m_remoteSearchTimer, &m_googleSendWaitTimer}) {
         timer->stop(); QObject::disconnect(timer, nullptr, this, nullptr);
     }
     QObject::disconnect(&m_socket, nullptr, this, nullptr);
@@ -2475,7 +2487,7 @@ QVariantList MailBackend::timelinePanels() const {
     for (int offset = -1; offset <= 1; ++offset) {
         const auto date = center.addDays(offset).toString(Qt::ISODate);
         panels.append(QVariantMap{{"date", date},
-            {"events", offset == 0 ? todayEvents() : visibleCalendarEvents(m_timelineDayEvents.value(date).toList(), true, true, DeclinedRows::Preference)},
+            {"events", offset == 0 ? todayEvents() : visibleCalendarEvents(movedCalendarRows(m_timelineDayEvents.value(date).toList(), date, 1), true, true, DeclinedRows::Preference)},
             {"ready", offset == 0 ? m_timelineReady : m_timelineDayEvents.contains(date)}});
     }
     return panels;
@@ -2490,8 +2502,9 @@ void MailBackend::presentCalendarWeek(const QJsonArray &events, const QTimeZone 
 }
 int MailBackend::calendarBandRows() const {
     int counts[7] = {};
-    for (const auto &value : visibleCalendarEvents(m_calendarWeekAllDay, false, true, DeclinedRows::Preference)) {
+    for (const auto &value : visibleCalendarEvents(movedCalendarRows(m_calendarWeekAllDay, calendarRangeStart("week", m_calendarDate), 7), false, true, DeclinedRows::Preference)) {
         const auto row = value.toMap();
+        if (!row.value("all_day").toBool()) continue;
         const int first = row.value("day_index").toInt(), span = std::max(1, row.value("span_days").toInt());
         for (int day = std::max(0, first); day < std::min(7, first + span); ++day) ++counts[day];
     }
@@ -2509,10 +2522,32 @@ MailBackend::CalendarWindow MailBackend::calendarBaseWindow(const QString &date)
     if (m_calendarView == "agenda") return calendarWindow(calendarRangeStart("agenda", date), 42);
     return calendarWindow(calendarRangeStart("month", date), 42);
 }
+// A scrolled month straddles two months, whose windows are usually both cached.
+QList<MailBackend::CalendarWindow> MailBackend::calendarSourceWindows() const {
+    if (!calendarScrolled()) return {calendarBaseWindow(m_calendarDate)};
+    const auto first = QDate::fromString(calendarFrom(), Qt::ISODate), end = first.addDays(calendarMonthRows() * 7);
+    QList<CalendarWindow> windows;
+    for (QDate month(first.year(), first.month(), 1);; month = month.addMonths(1)) {
+        windows.append(calendarBaseWindow(month.toString(Qt::ISODate)));
+        if (QDate::fromString(windows.last().from, Qt::ISODate).addDays(windows.last().days) >= end) return windows;
+    }
+}
 namespace {
 // A window over the engine's occurrence budget cannot stand in for a narrower range.
 bool calendarWindowLimited(const QJsonObject &result) {
     return result["limited"].toBool() || result["coverage"].toObject()["projection_limited"].toBool();
+}
+// Neighbouring month windows overlap; an occurrence in both is kept once.
+QJsonArray mergedCalendarEvents(const QList<QJsonObject> &windows) {
+    if (windows.size() == 1) return windows.first()["events"].toArray();
+    QJsonArray merged;
+    QSet<QByteArray> seen;
+    for (const auto &window : windows) for (const auto &value : window["events"].toArray()) {
+        const auto event = value.toObject();
+        const auto key = QJsonDocument(QJsonArray{event["account"], event["calendar_id"], event["id"], event["occurrence_key"]}).toJson(QJsonDocument::Compact);
+        if (!seen.contains(key)) { seen.insert(key); merged.append(value); }
+    }
+    return merged;
 }
 }
 void MailBackend::setCalendarStatus(bool ready, const QString &coverage) {
@@ -2534,27 +2569,37 @@ QVariantList MailBackend::calendarDayEvents(const QString &date) const {
         // Only a whole window read for the current selection and zone.
         if (calendarWindowLimited(result) || !from.isValid() || day < from || day >= to
             || it.key() != calendarWindow(from.toString(Qt::ISODate), int(from.daysTo(to))).key) continue;
-        return visibleCalendarEvents(calendarPresentation(result["events"].toArray(), day, 1, QTimeZone(result["time_zone"].toString().toUtf8())));
+        return visibleCalendarEvents(movedCalendarRows(calendarPresentation(result["events"].toArray(), day, 1, QTimeZone(result["time_zone"].toString().toUtf8())), date, 1));
     }
     return {};
 }
 bool MailBackend::publishCachedCalendar() {
     const auto exact = calendarWindow(calendarFrom(), calendarDays());
-    // The exact range's own read is shown even when incomplete; a wider window only when whole.
+    // The exact range's own read is shown even when incomplete; wider windows only when whole.
     auto source = m_calendarWindows.constFind(exact.key);
+    auto sourceKey = exact.key;
+    QList<QJsonObject> parts;
     if (source == m_calendarWindows.cend() || (*source)["limited"].toBool()) {
-        source = m_calendarWindows.constFind(calendarBaseWindow(m_calendarDate).key);
-        if (source == m_calendarWindows.cend() || calendarWindowLimited(*source)) return false;
-    }
+        QStringList keys;
+        for (const auto &window : calendarSourceWindows()) {
+            source = m_calendarWindows.constFind(window.key);
+            if (source == m_calendarWindows.cend() || calendarWindowLimited(*source)) return false;
+            keys.append(window.key); parts.append(*source);
+        }
+        sourceKey = keys.join('+');
+    } else parts.append(*source);
     // The anchor's week sizes the header band, so it is part of what is shown.
-    const auto display = QString::number(m_calendarCacheEpoch) + '#' + source.key() + '#' + calendarRangeStart("week", m_calendarDate) + '#' + exact.key;
+    const auto display = QString::number(m_calendarCacheEpoch) + '#' + sourceKey + '#' + calendarRangeStart("week", m_calendarDate) + '#' + exact.key;
     if (display != m_calendarDisplayKey) {
-        const QTimeZone zone((*source)["time_zone"].toString().toUtf8());
-        m_events = calendarPresentation((*source)["events"].toArray(), QDate::fromString(exact.from, Qt::ISODate), exact.days, zone);
-        presentCalendarWeek((*source)["events"].toArray(), zone);
+        const QTimeZone zone(parts.first()["time_zone"].toString().toUtf8());
+        const auto events = mergedCalendarEvents(parts);
+        m_events = calendarPresentation(events, QDate::fromString(exact.from, Qt::ISODate), exact.days, zone);
+        presentCalendarWeek(events, zone);
         m_calendarDisplayKey = display;
     }
-    setCalendarStatus(m_connected, m_connected ? calendarCoverageText((*source)["coverage"].toObject())
+    // Of several windows, an incomplete one speaks for the range.
+    const auto partial = std::find_if(parts.cbegin(), parts.cend(), [](const auto &part) { return !part["coverage"].toObject()["complete"].toBool(); });
+    setCalendarStatus(m_connected, m_connected ? calendarCoverageText((partial == parts.cend() ? parts.first() : *partial)["coverage"].toObject())
                                                : QStringLiteral("Cached calendar is stale — reconnect to refresh"));
     return true;
 }
@@ -2571,9 +2616,16 @@ void MailBackend::requestCalendarWindow(const CalendarWindow &window) {
         if (!ok && code == "limit_exceeded") storeCalendarWindow(key, {{"limited", true}});
         else if (ok) storeCalendarWindow(key, result);
         const auto exact = calendarWindow(calendarFrom(), calendarDays());
-        if (key != exact.key && key != calendarBaseWindow(m_calendarDate).key) return;
+        const auto sources = calendarSourceWindows();
+        if (key != exact.key && std::none_of(sources.cbegin(), sources.cend(), [&](const auto &source) { return source.key == key; })) return;
         const auto before = m_calendarDisplayKey;
         if (publishCachedCalendar()) { if (m_calendarDisplayKey != before) emit eventsChanged(); return; }
+        // A scrolled month shows once every window under it has arrived.
+        if (ok && !calendarWindowLimited(result)) {
+            bool waiting = false;
+            for (const auto &source : sources) if (!m_calendarWindows.contains(source.key)) { requestCalendarWindow(source); waiting = true; }
+            if (waiting) return;
+        }
         // An over-budget month falls back to exactly the visible range.
         if ((ok || code == "limit_exceeded") && key != exact.key) { requestCalendarWindow(exact); return; }
         if (code == "permission_denied" || code == "not_found" || code == "scope_mismatch") {
@@ -2585,16 +2637,28 @@ void MailBackend::requestCalendarWindow(const CalendarWindow &window) {
         fail(result["message"].toString("The operation failed."));
     });
 }
+// Reads the month windows under the visible range, or exactly that range when
+// one of them is over budget. While weeks scroll past, that exact read waits.
+void MailBackend::requestVisibleCalendar() {
+    const auto sources = calendarSourceWindows();
+    const bool limited = std::any_of(sources.cbegin(), sources.cend(), [this](const auto &source) {
+        const auto cached = m_calendarWindows.constFind(source.key);
+        return cached != m_calendarWindows.cend() && calendarWindowLimited(*cached);
+    });
+    if (limited) {
+        if (!m_calendarScrollTimer.isActive()) requestCalendarWindow(calendarWindow(calendarFrom(), calendarDays()));
+        return;
+    }
+    for (const auto &source : sources) if (!m_calendarWindows.contains(source.key)) requestCalendarWindow(source);
+}
 void MailBackend::showCalendarRange() {
     ++m_calendarGeneration;
     m_weekStart = calendarFrom();
     if (!publishCachedCalendar()) {
         // Earlier rows belong to another range and cannot be drawn at this one's positions.
         m_events.clear(); m_calendarWeekAllDay.clear(); m_calendarDisplayKey.clear();
-        const auto base = calendarBaseWindow(m_calendarDate);
-        const auto cached = m_calendarWindows.constFind(base.key);
         setCalendarStatus(false, m_connected ? QStringLiteral("Loading calendars…") : QStringLiteral("Calendar is waiting for the local engine"));
-        requestCalendarWindow(cached != m_calendarWindows.cend() && calendarWindowLimited(*cached) ? calendarWindow(calendarFrom(), calendarDays()) : base);
+        requestVisibleCalendar();
     }
     emit eventsChanged();
     m_calendarPrefetchTimer.start();
@@ -2627,7 +2691,7 @@ void MailBackend::loadCalendar() {
         setCalendarStatus(false, snapshot ? QStringLiteral("Cached calendar is stale — reconnect to refresh") : QStringLiteral("Calendar is waiting for the local engine"));
     } else {
         setCalendarStatus(snapshot, snapshot ? QStringLiteral("Refreshing cached calendar…") : QStringLiteral("Loading calendars…"));
-        requestCalendarWindow(calendarBaseWindow(m_calendarDate));
+        requestVisibleCalendar();
         m_calendarPrefetchTimer.start();
     }
     loadTimeline(true);

@@ -1,5 +1,49 @@
 # Calendar, feeds and reminders
 
+## D233 — Deleting any event; leaving the editor (Calendar51)
+
+Replaces the rule that every change needs the organizer's copy with one rule per action.
+
+- **Delete** needs a writable calendar and a copy that isn't cancelled. Who organized it, `locked`, the meeting service and the event type do not matter.
+- **Edit** is unchanged: the organizer's copy, not locked, an ordinary event, a supported meeting.
+- **Answer** needs a writable calendar, your own attendee entry and an ordinary event. `locked` and the meeting service no longer block it.
+- **Repeating events.** An invited series offers delete and answer for `occurrence` and `series`. `following` shortens the series' own rule, so it needs the edit rules for every action.
+- **Lone occurrences.** An invitation to one day of a series this account doesn't have stands as a single event: it can be deleted and answered, not edited. Its deletion keeps `recurringEventId` and `originalStartTime`, so the day stays gone if the series arrives later; from then on it is changed through the series.
+- **Row field.** `organized` (boolean, not on busy rows): this calendar's copy is the organizer's.
+- **Card.** `Delete` or `Backspace` on an open card asks to delete it, for this occurrence when it repeats. For someone else's event with guests the confirmation says the organizer and other guests keep it. When the buttons are off, `eventBlockedReason` says why: reconnecting, read-only Calendar access, or paused sync. Overlaps leave out declined events.
+- **Editor.** `Esc`, ✕ and opening another event ask before dropping unsaved fields (`eventDiscardConfirmation`). A new event counts once something other than its times is entered. The Discard button doesn't ask. Its delete button names its scope (Delete, Delete this, Delete series, Delete following) instead of Cancel.
+
+Consumers: `live_calendar_writes`, `live_calendar_recurring`, `live_calendar_occurrences`, `calendar_projection`, `EventDetails`, `EventEditor`, `MessageNotices` (through `can_rsvp`); `gui-calendar-controls`.
+
+## D232 — Dragging events (Calendar50)
+
+- **Gestures.** In Day and Week a block follows the pointer by half hours and days; its last 7 px (a quarter of a short block) changes the end instead. A nudge under a quarter hour keeps the time. An event stays at least until the next half hour. A Month row, or an all-day chip in Week, moves by whole days and keeps its time. A press that moves less than 5 px (6 in Month) is a click and opens the card.
+- **While dragging.** The original fades and an accent block shows the new times (`calendarMovePreview-<n>`); by day, the target day is outlined and a label follows the pointer. `Esc`, a lost pointer, moving to other dates or a newer version of the event drops nothing. The wheel does not scroll Month and single keys are off. A grid taller than the window scrolls at its edges. Events move only to days on screen.
+- **Which events.** `can_edit`, a recurring `edit` scope or `can_resolve_occurrence`, on a writable calendar with Calendar write access and active sync. Busy-only and read-only events stay put.
+- **Asking first.** `CalendarMoveDialog` opens when the event repeats or has other guests (resources do not count). Every Calendar write uses `sendUpdates=all`, so it says how many guests Google will email. A repeating event offers the scopes its row permits, this occurrence first, and reads the chosen one from Google before queueing.
+- **Series.** Series and following scopes change the time of day only; another day, in the event's own zone, is offered for one occurrence. The repeat rule names its days and the engine does not check a moved start against it.
+- **The write.** `moveCalendarEvent` queues the existing conditional edit in the deletion and decline hold: six seconds, the same source, ETag, authority and scope checks, at most eight. It sends `start`, `end`, `all_day` and `time_zone` only (the demo profile's local edit needs every field, so it gets the others unchanged). A moved event keeps its real length across a clock change; a wall time that does not exist is refused.
+- **Held moves.** `events`, the timeline, `calendarDayEvents` and the all-day band show the new times at once, with `move_pending` set and editing, deleting and answering off. Until it is sent, dragging again changes the same held write (`move_adjustable`) without asking again, and dragging back drops it. An accepted move stays shown until a row with a newer ETag arrives, or for a minute. A refused or unconfirmed one returns to its place and points to Activity. Closing or disconnecting cancels an unsent move, as for deletions. Search results and reminders keep the old time until it is saved.
+- **Hold check.** The recurring source check compares the event without its layout fields, so a hidden neighbour no longer makes a checked delete or decline fail.
+
+Consumers: `MailBackend` (`moveCalendarEvent`, `calendarShift`), `CalendarLayout` (`shiftedCalendarTimes`), `CalendarView`, `CalendarMoveDialog`, `EventDetails`; `gui-calendar-controls`, `gui-calendar-undo`, `gui-integration`.
+
+## D231 — Month scrolls by week; one way back to now (Calendar49)
+
+Changes Calendar46's slide and Calendar44's Month range.
+
+- **Scrolling Month.** A wheel notch over the month grid moves it one week; `Up` and `Down` do the same and give way to a calendar action bound to them. Smaller wheel steps add up to a week (120 units; 180, or 90 px of trackpad travel, for a macOS trackpad), and the remainder is dropped after 250 ms or on a change of direction. An open popup, event card or editor holds the grid still.
+- **Range.** `scrollCalendarWeeks` sets Month's first visible week (`calendarScrolled`). The row count holds while scrolling (`calendarMonthRows`). `calendarDate` moves into the month of the middle day: itself while visible there, else today, else that month's first visible day. The title and the dimmed days follow it.
+- **Leaving it.** Previous, Next, a picked date, `T`, a search jump or another week start shows a whole month again, as does scrolling back onto the month's own first week. Day and Week open on `calendarDate`; returning to Month with the date unchanged returns to the scrolled rows. The scroll is not saved. A new day never moves a scrolled Month.
+- **Reads.** The rows come from the cached six-week month windows under them, merged by account, calendar, event and occurrence, so scrolling over loaded months reads nothing. Over-budget months read exactly the visible range, once scrolling has paused for 150 ms; mail counts wait the same way.
+- **Motion.** The rows start where they were and glide one row into place over 170 ms. Reduced motion cuts. The sideways slide now runs only when the shown range changes, not when the date moves within it.
+- **Back to now.** `calendarTodayButton`, between the view switch and the date control, reads Today (Day, Agenda), This week or This month. Its width is fixed. It is muted while the view shows now and accent otherwise. `T`, the button and the date picker's link call `goToday()`, which also brings the now line into view, or Agenda's start.
+- **Month cells.** The first of a month, and the first day shown, carry the month's short name. A hovered day shows + when some calendar is writable; it opens the editor on that day.
+- **Date picker.** The wheel turns its page: a month, or a year in Month. Picking the current month selects today; any other, its first day.
+- **Mail counts.** Counts already read stay on their dates while another range for the same account and zone loads.
+
+Consumers: `MailBackend` (`scrollCalendarWeeks`, `calendarSourceWindows`, `requestVisibleCalendar`), `CalendarView`, `ShortcutRegistry`, `KeyHints`; `gui-calendar-search`, `gui-calendar-controls`.
+
 ## D213 — keep priority through the occurrence limit (Calendar48)
 
 - Core100 preserves the existing response rank through the per-calendar 1,000-occurrence limit, as well as the 128-series limit. Expanding an early-sorting unanswered invitation cannot consume the output budget before an already admitted accepted series.

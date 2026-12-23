@@ -85,7 +85,7 @@ Popup {
     property var conflicts: {
         let seen = {}
         return sourceEvents.filter(function(e) {
-            if (e.id === eventData.id || e.all_day || eventData.all_day || e.date !== eventData.date || seen[e.id]) return false
+            if (e.id === eventData.id || e.self_response === "declined" || e.all_day || eventData.all_day || e.date !== eventData.date || seen[e.id]) return false
             if (e.start_hour < eventData.start_hour + eventData.duration_hours && e.start_hour + e.duration_hours > eventData.start_hour) { seen[e.id] = true; return true }
             return false
         })
@@ -157,6 +157,24 @@ Popup {
         const allowed=(eventData.recurring_scopes||{}).delete||[]
         if(scope && allowed.indexOf(scope)>=0) {recurringScope=scope;readScoped("delete")}
         else if(!scope && eventData.can_delete===true)confirmDeletion(eventData)
+    }
+    readonly property var deleteScopes: (eventData.recurring_scopes || {}).delete || []
+    readonly property bool deletable: live && (deleteScopes.length > 0 || (eventData.can_delete === true && !recurringScopes.length))
+    // Someone else's event: deleting it removes this calendar's copy only.
+    function onlyMyCopy(event) { return event.organized === false && (event.attendees || []).length > 0 }
+    // Why the buttons are grey, when they are.
+    readonly property string blockedReason: {
+        if (!live || !visible || accountReady || !eventData.id || eventData.busy_only || eventData.account_archived || !(deletable || going.visible || eventData.can_edit)) return ""
+        if (!backend.connected) return "fuckMail is reconnecting. You can change this event in a moment."
+        if (!backend.accountCapability(eventData.account || "", "calendar_write")) return "fuckMail can only read this account's calendars. Change its access in Settings → Accounts to edit, answer or delete."
+        return "Start sync for this account to edit, answer or delete."
+    }
+    // Delete (or Backspace, a Mac keyboard's delete key) on the open card.
+    Shortcut {
+        sequences: ["Delete", "Backspace"]
+        enabled: details.opened && details.deletable && details.accountReady && !details.saving && !occurrenceRead.busy && !details.hasPendingResponse
+            && !deleteConfirmation.visible && !responseAbandonConfirmation.visible
+        onActivated: details.deleteEvent(details.deleteScopes.length ? (details.scopedAllowed("delete") ? details.recurringScope : "occurrence") : "")
     }
     function confirmDeletion(event) {
         if(event.can_delete!==true)return
@@ -296,6 +314,7 @@ Popup {
                 }
             }
             Text { visible: !!details.eventData.occurrence_selector && !details.recurringScopes.length; text: "Changes apply to this occurrence only."; color: Theme.subtle; font.pointSize: Theme.fontPoints(10.5); wrapMode: Text.Wrap; Layout.fillWidth: true }
+            Text { objectName: "eventMovePending"; visible: !!details.eventData.move_pending; text: "Saving this move. You can edit the event in a moment."; color: Theme.subtle; font.pointSize: Theme.fontPoints(10.5); wrapMode: Text.Wrap; Layout.fillWidth: true }
             Text { visible: !!details.eventData.read_only && !details.eventData.busy_only; text: "Read-only event"; color: Theme.subtle; font.pointSize: Theme.fontPoints(10.5) }
             // Going? on every invitation: Yes / Maybe / No. Nothing is selected
             // until you have answered.
@@ -338,6 +357,7 @@ Popup {
                 }
                 FmButton { objectName: "eventRsvpAbandon"; text: "Abandon"; visible: details.operationRevision >= 0 && ["prepared", "ready", "unknown", "conflict", "rejected"].indexOf(details.operationState) >= 0; enabled: !details.saving && backend.connected; onClicked: responseAbandonConfirmation.open() }
             }
+            Text { objectName: "eventBlockedReason"; visible: details.blockedReason.length > 0; text: details.blockedReason; color: Theme.subtle; font.pointSize: Theme.fontPoints(10.5); wrapMode: Text.Wrap; Layout.fillWidth: true }
             Text { visible: details.feedback.length > 0; text: details.feedback; color: Theme.accent; font.pointSize: Theme.fontPoints(10.5); wrapMode: Text.Wrap; Layout.fillWidth: true; textFormat: Text.PlainText }
             Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.line }
             // Edit and View on the left, Delete (or Delete this / Delete series)
@@ -360,7 +380,7 @@ Popup {
                 id: rightActions; spacing: 6
                 x: cardActions.together ? cardActions.width - width : Math.max(0, cardActions.width - width)
                 y: cardActions.together ? 0 : leftActions.height + 6
-                FmButton { objectName: "eventScopedCancel"; visible: details.live && (((details.eventData.recurring_scopes||{}).delete||[]).indexOf("occurrence")>=0 || details.scopedAllowed("delete") || (details.eventData.can_delete===true&&!details.recurringScopes.length)); text: details.recurringScope==="following"?"Delete following":details.recurringScopes.length?"Delete this":"Delete"; iconName: "bin"; iconSize: 12; iconSpacing: 6; tip: details.recurringScopes.length ? "Remove only this occurrence" : ""; outlined:true;implicitHeight:28;leftPadding:12;rightPadding:12;font.pointSize:Theme.fontPoints(11.5);font.weight:Font.Medium;foreground:hovered?Theme.error:Theme.inkAlpha(.75);enabled:!details.saving&&!occurrenceRead.busy&&details.accountReady&&!details.hasPendingResponse;onClicked:details.deleteEvent(details.recurringScopes.length?(details.recurringScope==="following"?"following":"occurrence"):"") }
+                FmButton { objectName: "eventScopedCancel"; visible: details.live && (((details.eventData.recurring_scopes||{}).delete||[]).indexOf("occurrence")>=0 || details.scopedAllowed("delete") || (details.eventData.can_delete===true&&!details.recurringScopes.length)); text: details.recurringScope==="following"?"Delete following":details.recurringScopes.length?"Delete this":"Delete"; iconName: "bin"; iconSize: 12; iconSpacing: 6; tip: (details.recurringScope === "following" ? "Remove this and every later occurrence" : details.recurringScopes.length ? "Remove only this occurrence" : details.onlyMyCopy(details.eventData) ? "Remove from your calendar" : "Delete from Google Calendar") + " — Delete"; outlined:true;implicitHeight:28;leftPadding:12;rightPadding:12;font.pointSize:Theme.fontPoints(11.5);font.weight:Font.Medium;foreground:hovered?Theme.error:Theme.inkAlpha(.75);enabled:!details.saving&&!occurrenceRead.busy&&details.accountReady&&!details.hasPendingResponse;onClicked:details.deleteEvent(details.recurringScopes.length?(details.recurringScope==="following"?"following":"occurrence"):"") }
                 FmButton { objectName:"eventDeleteSeries";visible:details.live&&((details.eventData.recurring_scopes||{}).delete||[]).indexOf("series")>=0;text:"Delete series";tip:"Remove every occurrence";outlined:true;implicitHeight:28;leftPadding:12;rightPadding:12;font.pointSize:Theme.fontPoints(11.5);font.weight:Font.Medium;foreground:hovered?Theme.error:Theme.inkAlpha(.75);enabled:!details.saving&&!occurrenceRead.busy&&details.accountReady&&!details.hasPendingResponse;onClicked:details.deleteEvent("series") }
                 FmButton { objectName: "eventDetailsClose"; visible:details.saving||(!details.eventData.can_edit&&!details.scopedAllowed("edit"));text: details.live && details.saving ? "Cancel request" : "Close"; implicitHeight: 28; leftPadding: 10; rightPadding: 10; font.pointSize: Theme.fontPoints(11.5); enabled: !details.saving || details.live; onClicked: { if (details.live && details.saving) backend.cancelGoogleOperation(details.pendingResponse.account, details.pendingResponse.request_id); else details.close() } }
                 }
@@ -370,7 +390,12 @@ Popup {
     FmConfirmDialog {
         id:deleteConfirmation;objectName:"eventDetailsDeleteConfirmation";actionObjectName:"confirmDetailsDelete"
         title:((details.deleteTarget.recurring_context||{}).scope==="series"?"Delete series":"Delete event")+"?"
-        message:"Remove “"+(details.deleteTarget.title||"this event")+"”"+((details.deleteTarget.recurring_context||{}).scope==="series"?" and every occurrence":(details.deleteTarget.recurring_context||{}).scope==="occurrence"||details.deleteTarget.occurrence?" for this occurrence only":"")+" from Google Calendar? Google may notify guests. You can undo for a few seconds afterwards."
+        message: {
+            const event = details.deleteTarget, scope = (event.recurring_context || {}).scope, mine = !details.onlyMyCopy(event)
+            const which = scope === "series" ? " and every occurrence" : scope === "occurrence" || event.occurrence ? " for this occurrence only" : ""
+            return "Remove “" + (event.title || "this event") + "”" + which + " from " + (mine ? "Google Calendar? Google may notify guests." : "your calendar? The organizer and other guests keep it, and Google may tell the organizer.")
+                + " You can undo for a few seconds afterwards."
+        }
         actionText:"Delete";destructive:true
         onAccepted:details.submitDeletion()
     }

@@ -274,7 +274,8 @@ inline QVariantList sections(const QString &html,const QString &plain,const std:
             if(QRegularExpression("^-{2,}\\s*(Original Message)\\s*-{2,}$",QRegularExpression::CaseInsensitiveOption).match(line).hasMatch())headerEnd=i;
             if(line.startsWith("On ")) {
                 QString joined;
-                for(int j=i;j<qMin(i+5,int(lines.size()));++j){joined+=' '+lines[j].trimmed();if(joined.trimmed().endsWith("wrote:")){headerEnd=j;break;}}
+                // An attribution is one paragraph; a blank line ends the search.
+                for(int j=i;j<qMin(i+5,int(lines.size()));++j){if(j>i && lines[j].trimmed().isEmpty())break;joined+=' '+lines[j].trimmed();if(joined.trimmed().endsWith("wrote:")){headerEnd=j;break;}}
             }
             if(line.startsWith("From:",Qt::CaseInsensitive)) {
                 QSet<QString> fields;

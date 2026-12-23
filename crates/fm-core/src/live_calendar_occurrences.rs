@@ -19,31 +19,31 @@ use serde_json::{json, Value};
 
 const SOURCE_LIMIT: usize = 256 * 1024;
 
+/// The selector for an occurrence the user may edit: [`occurrence_selector`],
+/// less masters the user does not organize, locked events, special event types
+/// and unsupported conferencing.
 pub(crate) fn projection_selector(parent: &Event, source: &Event, row: &Value) -> Option<Value> {
-    projection_selector_with_role(parent, source, row, true)
-}
-/// Builds the occurrence selector a Calendar projection row advertises, or
-/// `None` when the occurrence must not offer one: busy-only rows, cancelled
-/// or locked events, special event types, unsupported conferencing, a master
-/// without a usable ETag, or (when `organizer` is set) a master the user does
-/// not organize.
-pub(crate) fn projection_selector_with_role(
-    parent: &Event,
-    source: &Event,
-    row: &Value,
-    organizer: bool,
-) -> Option<Value> {
-    if row["busy_only"] == true
-        || parent.cancelled
-        || source.cancelled
-        || (organizer && parent.source["organizer"]["self"] != true)
+    if parent.source["organizer"]["self"] != true
         || parent.source["locked"] == true
         || source.source["locked"] == true
         || !matches!(parent.source["eventType"].as_str(), None | Some("default"))
         || !matches!(source.source["eventType"].as_str(), None | Some("default"))
-        || crate::live_calendar_writes::etag(&parent.etag).is_err()
         || !fm_calendar::ordinary_conference_supported(&parent.source)
         || !fm_calendar::ordinary_conference_supported(&source.source)
+    {
+        return None;
+    }
+    occurrence_selector(parent, source, row)
+}
+/// Builds the selector that identifies one occurrence in a Calendar projection
+/// row, or `None` when nothing can be done with it: busy-only rows, cancelled
+/// events, or a master without a usable ETag. What may be done is a separate
+/// question; see [`crate::live_calendar_writes::initial_event`].
+pub(crate) fn occurrence_selector(parent: &Event, source: &Event, row: &Value) -> Option<Value> {
+    if row["busy_only"] == true
+        || parent.cancelled
+        || source.cancelled
+        || crate::live_calendar_writes::etag(&parent.etag).is_err()
     {
         return None;
     }
@@ -505,6 +505,7 @@ impl Store {
         event["event_id"] = proof.event.key.event.clone().into();
         event["etag"] = proof.event.etag.clone().into();
         event["recurring"] = true.into();
+        event["organized"] = true.into();
         event["can_edit"] = true.into();
         event["can_delete"] = true.into();
         event["can_rsvp"] = false.into();

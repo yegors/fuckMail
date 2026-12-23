@@ -220,7 +220,8 @@ impl Store {
         let stamp = &proof.master.stamp;
         writes::live(self, &stamp.account)?;
         let master = self.recurring_master_event(stamp)?;
-        writes::initial_event(&master, parse_access(&stamp.access)?, action, 4)?;
+        let rule = scoped_rule(scope, action);
+        writes::initial_event(&master, parse_access(&stamp.access)?, rule, 4)?;
         let actor: String = self.db.query_row(
             "SELECT email FROM accounts WHERE id=?1",
             [&stamp.account],
@@ -231,7 +232,7 @@ impl Store {
         } else {
             &proof.event
         };
-        writes::initial_event(chosen, parse_access(&stamp.access)?, action, 4)?;
+        writes::initial_event(chosen, parse_access(&stamp.access)?, rule, 4)?;
         writes::etag(&chosen.etag)?;
         if action == "rsvp" {
             writes::live_self_attendee(chosen, &actor)?;
@@ -287,6 +288,7 @@ impl Store {
         event["etag"] = chosen.etag.clone().into();
         event["recurring"] = true.into();
         event["recurrence"] = serde_json::to_value(&master.recurrence)?;
+        event["organized"] = (chosen.source["organizer"]["self"] == true).into();
         event["can_edit"] = (action == "edit").into();
         event["can_delete"] = (action == "delete").into();
         event["can_rsvp"] = (action == "rsvp").into();
@@ -369,8 +371,9 @@ impl Store {
         }
         let master = self.recurring_master_event(stamp)?;
         let kind = crate::string(request, "kind")?;
-        writes::initial_event(&master, parse_access(&stamp.access)?, kind, 4)?;
-        writes::initial_event(&proof.event, parse_access(&stamp.access)?, kind, 4)?;
+        let rule = scoped_rule(crate::string(recurring, "scope")?, kind);
+        writes::initial_event(&master, parse_access(&stamp.access)?, rule, 4)?;
+        writes::initial_event(&proof.event, parse_access(&stamp.access)?, rule, 4)?;
         let actor: String =
             self.db
                 .query_row("SELECT email FROM accounts WHERE id=?1", [account], |r| {
@@ -584,6 +587,16 @@ impl Store {
                 (state == "partial" || state == "ready" || state == "prepared").into();
         }
         Ok(status)
+    }
+}
+
+/// The write whose rules a recurring action must meet. Deleting "this and
+/// following" shortens the series' rule, so it needs what an edit needs.
+fn scoped_rule<'a>(scope: &str, action: &'a str) -> &'a str {
+    if scope == "following" {
+        "edit"
+    } else {
+        action
     }
 }
 

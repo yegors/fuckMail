@@ -23,7 +23,7 @@ There is no TCP or HTTP listener. (Google sign-in separately opens a temporary `
 
 ### Discovery
 
-Once it has opened the store and is listening, the engine writes `<profile>/engine.json`:
+Once it has opened the store, the engine removes any `<profile>/engine.json` a killed engine left. It then listens, and writes its own:
 
 ```json
 {"protocol":1,"pid":4242,"endpoint":"\\\\.\\pipe\\fuckmail-…","token":"<64 hex characters>"}
@@ -39,7 +39,7 @@ Once it has opened the store and is listening, the engine writes `<profile>/engi
 Clients loop for at most 30 seconds:
 
 1. Read `engine.json`.
-2. Connect and check the peer before sending anything. Unix: its UID must be this user and, where reported, its PID must equal `pid`. Windows: the pipe server's PID must equal `pid` and its process must belong to this user.
+2. Connect and check the peer before sending anything. Unix: its UID must be this user and, where reported, its PID must equal `pid`. Windows: the pipe server's PID must equal `pid` and its process must belong to this user. On a mismatch, read `engine.json` again: if it changed or is gone, a new engine has replaced a killed one, so go back to step 1; if it is the same, stop with the error.
 3. Send `hello` with the token.
 4. If discovery is missing or the connection fails transiently, start `fm-engine --profile <dir>` (plus `--live-profile` or `--demo-profile` when a kind is required) with null stdio and no console. At most 10 launches, backing off 1, 2, then 4 seconds. A launch that loses the race to a running engine exits quietly.
 

@@ -268,7 +268,9 @@ bool GuiSelfTest::click(const QString &objectName) {
     auto window = qobject_cast<QQuickWindow *>(m_window);
     auto item = window ? visualChild(window->contentItem(), objectName) : nullptr;
     if (!item || !window || !item->isVisible() || !item->isEnabled()) return false;
+    if (!m_settled(window, item)) return false;
     const QPointF position = item->mapToScene({item->width() / 2, item->height() / 2});
+    if (!QRectF(0, 0, window->width(), window->height()).contains(position)) return false;
     const QPointF global = window->mapToGlobal(position.toPoint());
     QMouseEvent move(QEvent::MouseMove, position, global, Qt::NoButton, Qt::NoButton, Qt::NoModifier);
     QMouseEvent press(QEvent::MouseButtonPress, position, global, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
@@ -335,6 +337,8 @@ void GuiSelfTest::step() {
     switch (m_stage) {
     case 0:
         if (!m_backend.connected() || m_backend.loading() || m_backend.conversation().isEmpty() || m_backend.draft().isEmpty()) return;
+        // The launch splash covers the window and takes every click until it has faded.
+        if (const auto splash = m_window->findChild<QQuickItem *>("startupOverlay"); !splash || splash->isVisible()) return;
         if (m_backend.accounts().size() != 3) { failed("Expected three isolated synthetic accounts."); return; }
         {
             // Older Done months start folded; open them so paging has rows to prove.
@@ -512,6 +516,8 @@ void GuiSelfTest::step() {
         break;
     case 37:
         if (!click("settingsDoneButton")) return;
+        m_stage = 113; break;
+    case 113:
         if (!click("replyButton")) return;
         m_stage = 38; break;
     case 38: {
@@ -960,8 +966,8 @@ void GuiSelfTest::step() {
                     || source["account"].toString() != "windscribe" || source["calendar_id"].toString() != "primary"
                     || source["location"].toString() != "Fixture room" || source["description"].toString() != "Human calendar edit — Montréal 日本語"
                     || source["conference_url"].toString() != "https://example.test/meeting" || source["time_zone"].toString() != "America/Toronto"
-                    || QDateTime::fromString(source["start"].toString(),Qt::ISODate).toUTC()!=QDateTime::fromString("2026-09-11T19:30:00Z",Qt::ISODate)
-                    || QDateTime::fromString(source["end"].toString(),Qt::ISODate).toUTC()!=QDateTime::fromString("2026-09-11T20:00:00Z",Qt::ISODate)
+                    || QDateTime::fromString(source["start"].toString(),Qt::ISODate).toUTC()!=QDateTime::fromString("2026-09-11T20:00:00Z",Qt::ISODate)
+                    || QDateTime::fromString(source["end"].toString(),Qt::ISODate).toUTC()!=QDateTime::fromString("2026-09-11T20:30:00Z",Qt::ISODate)
                     || source["all_day"]!=false || source["recurring"]!=false || source["busy_only"]!=false || source["read_only"]!=false
                     || source["can_edit"]!=true || source["can_rsvp"]!=true || source["attendees"].toArray()!=attendees
                     || source["etag"].toString().isEmpty() || source["etag"].toString()!=m_calendarResult["etag"].toString()

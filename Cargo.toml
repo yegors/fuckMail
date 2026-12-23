@@ -15,6 +15,14 @@ lto = "thin"
 codegen-units = 1
 strip = "debuginfo"
 
+# Release tests: the same optimization level as the shipped programs, without
+# their whole-program pass, which would run again for every test binary and
+# takes most of the build.
+[profile.release-test]
+inherits = "release"
+lto = "off"
+codegen-units = 16
+
 # RSA key generation is unusably slow unoptimized; keep it fast in dev builds
 # and tests.
 [profile.dev.package.num-bigint-dig]

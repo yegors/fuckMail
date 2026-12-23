@@ -242,6 +242,73 @@ class CalendarSearchTest {
         await([&] { return wide.backend.m_pending.isEmpty() && wide.backend.calendarReady(); }, "an over-budget day reads its own range");
         require(wide.windows.size() == 4 && Harness::span(wide.windows.last()) == 1, "a limited month is never re-read for a narrower view");
     }
+    // Month scrolled by weeks: composed from the cached months, titled by the
+    // month in the middle, and back to a whole month by any other navigation.
+    static void monthScroll() {
+        Harness h; h.backend.m_calendarView = "month"; h.backend.m_fixtureClock = true;
+        h.backend.m_fixtureNow = QDateTime::fromString("2026-09-14T12:00:00Z", Qt::ISODate); h.backend.tickClock();
+        // 6 October lies in both the September and the October window.
+        auto shared = dayEvent("2026-10-06", "In both windows"); shared["id"] = "shared";
+        h.current = {dayEvent("2026-09-14", "This month"), shared};
+        h.backend.setCalendarMailActivityContext(true, false);
+        h.backend.loadCalendar();
+        await([&] { return h.backend.m_pending.isEmpty() && h.windows.size() == 4; }, "the month and its neighbours load");
+        require(h.backend.calendarFrom() == "2026-08-31" && h.backend.calendarMonthRows() == 5 && !h.backend.calendarScrolled(), "September rests on its own five weeks");
+        const auto reads = h.windows.size(); const auto counts = h.methods.count("calendar_mail_activity");
+        const auto dayOf = [&](const QString &id) {
+            QStringList days; for (const auto &row : h.backend.events()) if (row.toMap()["id"] == id) days << row.toMap()["date"].toString() + '@' + row.toMap()["day_index"].toString();
+            return days.join(',');
+        };
+        int redraws = 0; const auto counting = QObject::connect(&h.backend, &MailBackend::eventsChanged, [&] { ++redraws; });
+        h.backend.scrollCalendarWeeks(1);
+        require(redraws == 1 && h.backend.calendarScrolled() && h.backend.calendarFrom() == "2026-09-07" && h.backend.calendarDate() == "2026-09-14" && h.backend.calendarMonthRows() == 5,
+            "one week later redraws once; September keeps its title, date and row count");
+        require(h.backend.calendarReady() && dayOf("shared") == "2026-10-06@29", "an event in two month windows shows once, on its own day");
+        h.backend.scrollCalendarWeeks(1);
+        require(h.backend.calendarFrom() == "2026-09-14" && h.backend.calendarDate() == "2026-10-01", "October takes the title once it fills the middle");
+        require(h.windows.size() == reads && h.backend.calendarReady() && dayOf("shared") == "2026-10-06@22", "scrolling over cached months reads nothing");
+        h.backend.scrollCalendarWeeks(-1);
+        require(h.backend.calendarDate() == "2026-09-14", "back in this month the date is today again");
+        require(h.backend.m_navigationPending.value("calendar_date").isNull(), "a scrolled current month still reopens on today");
+        h.backend.scrollCalendarWeeks(-1);
+        require(!h.backend.calendarScrolled() && h.backend.calendarFrom() == "2026-08-31", "back on its own first week the month is whole again");
+        QObject::disconnect(counting);
+        require(h.methods.count("calendar_mail_activity") == counts, "mail counts wait for the scroll to stop");
+        // Every other way of moving leaves the scroll.
+        h.backend.scrollCalendarWeeks(1); h.backend.showCalendarToday();
+        require(!h.backend.calendarScrolled() && h.backend.calendarFrom() == "2026-08-31", "This month returns to the whole month, even with the date unchanged");
+        h.backend.scrollCalendarWeeks(1); h.backend.moveCalendar(1);
+        require(!h.backend.calendarScrolled() && h.backend.calendarDate() == "2026-10-14" && h.backend.calendarFrom() == "2026-09-28", "Next goes to a whole month");
+        h.backend.showCalendarToday(); h.backend.scrollCalendarWeeks(1); h.backend.setCalendarView("week");
+        require(h.backend.calendarFrom() == "2026-09-14" && !h.backend.calendarScrolled(), "Week opens on the date, not the scrolled rows");
+        h.backend.scrollCalendarWeeks(1);
+        require(h.backend.calendarFrom() == "2026-09-14", "only Month scrolls by weeks");
+        h.backend.setCalendarView("month");
+        require(h.backend.calendarFrom() == "2026-09-07", "Month returns to where it was scrolled");
+        h.backend.m_preferences["week_start"] = "sunday";
+        require(!h.backend.calendarScrolled() && h.backend.calendarFrom() == "2026-08-30", "another week start drops the scroll");
+        h.backend.m_preferences.remove("week_start");
+        // Past the cache: the months under the grid load, then show together.
+        await([&] { return h.backend.m_pending.isEmpty() && !h.backend.m_calendarPrefetchTimer.isActive() && !h.backend.m_calendarScrollTimer.isActive(); }, "scrolling settles");
+        const auto settled = h.methods.count("calendar_mail_activity");
+        for (int i = 0; i < 30; ++i) h.backend.scrollCalendarWeeks(1);
+        require(h.backend.calendarFrom() == "2027-04-05" && h.backend.calendarDate() == "2027-04-05", "thirty weeks on");
+        await([&] { return h.backend.calendarReady() && h.backend.m_pending.isEmpty() && !h.backend.m_calendarScrollTimer.isActive(); }, "a far month loads");
+        require(h.methods.count("calendar_mail_activity") == settled + 1, "thirty weeks ask for mail counts once");
+        h.backend.m_fixtureNow = QDateTime::fromString("2026-09-14T12:00:00Z", Qt::ISODate);
+        h.backend.showCalendarToday(); h.backend.scrollCalendarWeeks(1);
+        h.backend.m_fixtureNow = QDateTime::fromString("2026-10-01T00:01:00Z", Qt::ISODate); h.backend.tickClock();
+        require(h.backend.calendarFrom() == "2026-09-07", "a new day never moves a scrolled month");
+
+        Harness wide; wide.limitWide = true; wide.backend.m_calendarView = "month";
+        wide.backend.setCalendarMailActivityContext(true, false); wide.backend.loadCalendar();
+        await([&] { return wide.backend.m_pending.isEmpty() && !wide.backend.m_calendarPrefetchTimer.isActive(); }, "an over-budget month loads");
+        const auto before = wide.windows.size();
+        for (int i = 0; i < 3; ++i) wide.backend.scrollCalendarWeeks(1);
+        await([&] { return wide.backend.m_pending.isEmpty() && wide.backend.calendarReady() && !wide.backend.m_calendarPrefetchTimer.isActive(); }, "a scrolled over-budget month settles");
+        QStringList exact; for (auto i = before; i < wide.windows.size(); ++i) exact << wide.windows[i]["from"].toString();
+        require(exact.contains("2026-09-21") && !exact.contains("2026-09-07") && !exact.contains("2026-09-14"), qPrintable("only the final scrolled range is read exactly: " + exact.join(' ')));
+    }
     static void accountVisibility() {
         Harness h; h.holdWindow = true;
         h.backend.m_preferences["selected_calendars"] = QVariantList{
@@ -470,6 +537,8 @@ class CalendarSearchTest {
         require(sync->property("text").toString() == "Syncing" && sync->property("tip").toString().contains("Last successful mail sync: "), "running label matches the design; the tip keeps the previous successful time");
         // Clicking back into the app wakes the sync this window runs, once per 10 s,
         // never an account it does not sync.
+        // The refresh above asks for the state again; its answer would replace what is set here.
+        await([&]{return !h.backend.m_googleSyncPolling;}, "the refresh's state arrives");
         row=h.backend.m_googleSync["personal"].toMap(); row["owned"]=true; h.backend.m_googleSync["personal"]=row;
         h.backend.m_googleSync["workspace"]=QVariantMap{{"account","workspace"},{"active",true},{"owned",false}};
         const auto beforeWake=h.methods.count("google_sync_refresh");
@@ -856,7 +925,7 @@ class CalendarSearchTest {
     }
 public:
     static void run() {
-        windowCache(); accountVisibility(); followsToday(); timelineNavigation(); catalogPolling(); contexts(); selection(); controls();
+        windowCache(); monthScroll(); accountVisibility(); followsToday(); timelineNavigation(); catalogPolling(); contexts(); selection(); controls();
         qInfo() << "Calendar search passed: shared cached IPC, independent Main search, complete context fences, fresh exact occurrence navigation, full Combined visibility and three-theme/default-large controls. No provider or performance claim.";
     }
 };

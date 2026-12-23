@@ -229,7 +229,8 @@ Flickable {
     const auto linkBox = view->linkRects(1).first().toRectF();
     const QPoint linkPoint = view->mapToScene(linkBox.center()).toPoint();
     QTest::mouseMove(&window, linkPoint);
-    check(await([&] { return view->hoveredLink() == 1; }), "hovering a link publishes it");
+    // At once: no later move or frame may be needed to notice the pointer.
+    check(view->hoveredLink() == 1, "hovering a link publishes it");
     QTest::mouseClick(&window, Qt::LeftButton, {}, linkPoint);
     check(await([&] { return activated.count() == 1 && activated.first().first().toInt() == 1; }), "clicking a link reports its id");
     QTest::mouseMove(&window, QPoint(470, 630));

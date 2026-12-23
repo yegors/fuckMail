@@ -293,9 +293,21 @@ impl Store {
                             );
                         }
                         if live {
-                            let (edit, rsvp) = crate::live_calendar_writes::live_event_actions(
-                                event, access, &actor,
-                            );
+                            // One occurrence of a series this calendar does
+                            // not have is an event of its own.
+                            let mut lone = None;
+                            if self.calendar_lone_instance(event)? {
+                                let mut single = event.clone();
+                                single.series_id = None;
+                                lone = Some(single);
+                            }
+                            let (edit, delete, rsvp) =
+                                crate::live_calendar_writes::live_event_actions(
+                                    lone.as_ref().unwrap_or(event),
+                                    access,
+                                    &actor,
+                                );
+                            let edit = edit && lone.is_none();
                             let available = row["busy_only"] != true && write_ready;
                             let selector = crate::live_calendar_occurrences::projection_selector(
                                 event,
@@ -311,21 +323,22 @@ impl Store {
                             }
                             if available && !event.recurrence.is_empty() {
                                 if let Some(selector) =
-                                    crate::live_calendar_occurrences::projection_selector_with_role(
+                                    crate::live_calendar_occurrences::occurrence_selector(
                                         event,
                                         occurrence_source,
                                         &row,
-                                        false,
                                     )
                                 {
-                                    let organizer = crate::live_calendar_writes::initial_event(
-                                        event, access, "edit", 4,
-                                    )
-                                    .is_ok();
-                                    let attendee = crate::live_calendar_writes::initial_event(
-                                        event, access, "rsvp", 4,
-                                    )
-                                    .is_ok()
+                                    let allowed = |kind| {
+                                        [event, occurrence_source].iter().all(|source| {
+                                            crate::live_calendar_writes::initial_event(
+                                                source, access, kind, 4,
+                                            )
+                                            .is_ok()
+                                        })
+                                    };
+                                    let edit = allowed("edit");
+                                    let answer = allowed("rsvp")
                                         && crate::live_calendar_writes::live_self_attendee(
                                             occurrence_source,
                                             &actor,
@@ -333,18 +346,34 @@ impl Store {
                                         .is_ok();
                                     // "This and following" rewrites the rule, so it
                                     // needs a rule shape the split supports.
-                                    let following = organizer
+                                    let following = edit
                                         && fm_calendar::recurring::validate_rule_shape(
                                             &event.recurrence,
                                             false,
                                         )
                                         .is_ok();
+                                    let scopes = |allowed: bool, following: bool| {
+                                        let mut scopes = vec![];
+                                        if allowed {
+                                            scopes.extend(["occurrence", "series"]);
+                                        }
+                                        if following {
+                                            scopes.push("following");
+                                        }
+                                        scopes
+                                    };
                                     row["recurring_selector"] = selector;
-                                    row["recurring_scopes"] = json!({"edit":if organizer {if following{vec!["occurrence","series","following"]}else{vec!["occurrence","series"]}}else{vec![]},"delete":if organizer {if following{vec!["occurrence","series","following"]}else{vec!["occurrence","series"]}}else{vec![]},"rsvp":if attendee{vec!["occurrence","series"]}else{vec![]}});
+                                    row["recurring_scopes"] = json!({"edit":scopes(edit, following),"delete":scopes(allowed("delete"), following),"rsvp":scopes(answer, false)});
                                 }
                             }
+                            // Whose event it is: deleting someone else's only
+                            // removes this calendar's copy.
+                            if row["busy_only"] != true {
+                                row["organized"] =
+                                    (occurrence_source.source["organizer"]["self"] == true).into();
+                            }
                             row["can_edit"] = (available && edit).into();
-                            row["can_delete"] = (available && edit).into();
+                            row["can_delete"] = (available && delete).into();
                             row["can_rsvp"] = (available && rsvp).into();
                             row["can_edit_attendees"] = false.into();
                             row["attendee_edit_reason"] = "permission_denied".into();

@@ -24,6 +24,7 @@
 #include <QQuickWindow>
 #include <QQuickStyle>
 #include <QTemporaryDir>
+#include <QTest>
 #include <cstdlib>
 #include <functional>
 #include <source_location>
@@ -67,6 +68,8 @@ class CalendarBackendProbe : public QObject {
     Q_PROPERTY(QString calendarCoverage MEMBER calendarCoverage CONSTANT)
     Q_PROPERTY(QVariantMap calendarMailActivity READ calendarMailActivity NOTIFY eventsChanged)
     Q_PROPERTY(int calendarBandRows MEMBER calendarBandRows NOTIFY eventsChanged)
+    Q_PROPERTY(int calendarMonthRows MEMBER calendarMonthRows CONSTANT)
+    Q_PROPERTY(bool calendarScrolled MEMBER calendarScrolled NOTIFY eventsChanged)
     Q_PROPERTY(double nowHour MEMBER nowHour CONSTANT)
     Q_PROPERTY(QVariantList calendarOperations MEMBER calendarOperations NOTIFY calendarOperationsChanged)
     Q_PROPERTY(bool calendarOperationsLoading MEMBER calendarOperationsLoading NOTIFY calendarOperationsChanged)
@@ -87,7 +90,8 @@ public:
     double nowHour = 8;
     QString todayDate = "2026-09-13", calendarOperationStatus;
     QString calendarDate = "2026-09-13", calendarFrom = "2026-09-13", calendarView = "week", calendarCoverage;
-    int calendarBandRows = 0;
+    int calendarBandRows = 0, calendarMonthRows = 5;
+    bool calendarScrolled = false;
     QString account = "alpha";
     QVariantList accounts{QVariantMap{{"id", "alpha"}}, QVariantMap{{"id", "beta"}}};
     QVariantMap googleSync{{"alpha", QVariantMap{{"active", true}}}};
@@ -113,6 +117,9 @@ public:
     Q_INVOKABLE void calendarWrite(const QVariantMap &value) { lastWrite = value; ++writes; }
     Q_INVOKABLE QString queueCalendarDeletion(const QVariantMap &value, const QVariantMap &) { lastWrite = value; ++writes; return {}; }
     Q_INVOKABLE QString queueCalendarDecline(const QVariantMap &value, const QVariantMap &) { lastWrite = value; ++writes; return {}; }
+    QVariantList moves; // event, days, start and end minutes of each accepted drag
+    Q_INVOKABLE QString moveCalendarEvent(const QVariantMap &event, int days, int start, int end) { moves.append(QVariant(QVariantList{event, days, start, end})); return {}; }
+    Q_INVOKABLE QVariantMap calendarShift(const QVariantMap &event, int days, int start, int end) const { return shiftedCalendarTimes(event, days, start, end, QTimeZone("America/Toronto")); }
     Q_INVOKABLE QVariantMap calendarOccurrenceContext(const QString &account, const QString &calendar) const {
         return capability && active && connected && account == "alpha" && calendar == "primary"
             ? QVariantMap{{"account", account}, {"calendar_id", calendar}, {"epoch", occurrenceEpoch}} : QVariantMap{};
@@ -136,6 +143,7 @@ public:
     Q_INVOKABLE void showCalendarToday() { setCalendarDate(todayDate); }
     Q_INVOKABLE QString calendarDayOf(const QString &start) const { return start.size() == 10 ? start : QDateTime::fromString(start, Qt::ISODate).toTimeZone(QTimeZone("America/Toronto")).date().toString(Qt::ISODate); }
     Q_INVOKABLE void moveCalendar(int) {}
+    Q_INVOKABLE void scrollCalendarWeeks(int weeks) { calendarScrolled = true; setCalendarDate(QDate::fromString(calendarFrom, Qt::ISODate).addDays(7 * weeks).toString(Qt::ISODate)); }
     Q_INVOKABLE void joinCalendarEvent(const QVariantMap &) { ++reminderActions; }
     // The full event view shares the reminder screen; viewing must not touch reminders.
     QVariantList reminders;
@@ -200,7 +208,7 @@ int main(int argc, char **argv) {
     app.setFont(QFont("Geist", 10));
     QTemporaryDir copy; require(copy.isValid(), "Temporary QML directory");
     require(QFile::copy(QString::fromUtf8(FM_GUI_SOURCE_DIR) + "/CalendarMailCount.qml", copy.filePath("CalendarMailCount.qml")), "Copy mail count component");
-    for (const auto name : {"AccountBadge.qml","ShortcutRegistry.qml","FmScrollBar.qml","Theme.qml", "FmDialog.qml", "FmConfirmDialog.qml", "FmDateField.qml", "FmSwitch.qml", "FmSegmented.qml", "FmButton.qml", "FmToolTip.qml", "FmIcon.qml", "FmComboBox.qml", "FmTextField.qml","FmMenu.qml","FmMenuItem.qml","TextMenu.qml","TextMenuHandler.qml", "CalendarOccurrenceRead.qml", "EventEditor.qml", "EventDetails.qml", "ReminderPopup.qml", "AttendeeList.qml", "SenderAvatar.qml", "CalendarOperations.qml", "CalendarView.qml", "CalendarEventList.qml", "StartupOverlay.qml"})
+    for (const auto name : {"AccountBadge.qml","ShortcutRegistry.qml","FmScrollBar.qml","Theme.qml", "FmDialog.qml", "FmConfirmDialog.qml", "FmDateField.qml", "FmSwitch.qml", "FmSegmented.qml", "FmButton.qml", "FmToolTip.qml", "FmIcon.qml", "FmComboBox.qml", "FmTextField.qml","FmMenu.qml","FmMenuItem.qml","TextMenu.qml","TextMenuHandler.qml", "CalendarOccurrenceRead.qml", "EventEditor.qml", "EventDetails.qml", "ReminderPopup.qml", "AttendeeList.qml", "SenderAvatar.qml", "CalendarOperations.qml", "CalendarView.qml", "CalendarEventList.qml", "CalendarMoveDialog.qml", "FmDialogFooter.qml", "StartupOverlay.qml"})
         require(QFile::copy(QString::fromUtf8(FM_GUI_SOURCE_DIR) + "/" + name, copy.filePath(name)), "Copy actual QML control");
     QFile module(copy.filePath("qmldir")); require(module.open(QIODevice::WriteOnly), "QML singleton directory");
     module.write("singleton Theme 1.0 Theme.qml\nsingleton ShortcutRegistry 1.0 ShortcutRegistry.qml\n"); module.close();
@@ -1030,6 +1038,56 @@ ApplicationWindow { width: 1100; height: 850; visible: true
     nativeMouse(QEvent::MouseButtonPress,weekPoint,Qt::LeftButton,Qt::LeftButton);
     nativeMouse(QEvent::MouseButtonRelease,weekPoint,Qt::LeftButton,Qt::NoButton);
     require(backend.calendarView=="week"&&backend.calendarDate=="2026-09-20","A week number opens that week in Week view");
+    // One button returns to now, named for the view and marked once the view has left it.
+    auto todayButton=qobject_cast<QQuickItem *>(named(visualRoot,"calendarTodayButton"));
+    const auto todayWidth=todayButton->width();
+    for(const auto &[view,label]:{std::pair{"day","Today"},std::pair{"week","This week"},std::pair{"month","This month"}}) {
+        backend.setCalendarView(view); backend.setCalendarDate("2026-11-08"); QCoreApplication::processEvents();
+        require(todayButton->isVisible()&&todayButton->property("text").toString()==label&&!calendar->property("atToday").toBool()&&todayButton->width()==todayWidth,"The way back is named for the view and keeps its width");
+        require(QMetaObject::invokeMethod(todayButton,"clicked")&&backend.calendarDate==backend.todayDate&&backend.calendarView==view&&calendar->property("atToday").toBool(),"It returns to today in the same view");
+    }
+    // The wheel moves Month by whole weeks, over cells and events alike.
+    const auto wheel=[&](const QPointF &at,int delta){
+        QWheelEvent event(at,visualWindow->mapToGlobal(at),{},{0,delta},Qt::NoButton,Qt::NoModifier,Qt::NoScrollPhase,false);
+        QCoreApplication::sendEvent(visualWindow,&event); QCoreApplication::processEvents();
+    };
+    auto grid=qobject_cast<QQuickItem *>(named(visualRoot,"calendarMonthGrid"));
+    settle([&]{return grid->isVisible()&&grid->height()>0;});
+    const auto middle=grid->mapToScene({grid->width()/2,grid->height()/2});
+    wheel(middle,-120);
+    require(backend.calendarFrom=="2026-09-20"&&!calendar->property("atToday").toBool(),"A notch down shows the next week");
+    wheel(middle,120);
+    require(backend.calendarFrom=="2026-09-13","A notch up shows the previous week");
+    settle([&]{return calendar->property("weekSlide").toDouble()==0;});
+    auto wheelEvent=qobject_cast<QQuickItem *>(named(visualRoot,"calendarMonthEvent-event"));
+    require(wheelEvent&&wheelEvent->isVisible(),"Month shows its event again");
+    wheel(wheelEvent->mapToScene({wheelEvent->width()/2,wheelEvent->height()/2}),-240);
+    require(backend.calendarFrom=="2026-09-27","Two notches over an event move two weeks");
+    if(!captureDir.isEmpty()) { settle([&]{return calendar->property("weekSlide").toDouble()==0;}); retainVisual("calendar-month-scrolled"); }
+    wheel(middle,60); require(backend.calendarFrom=="2026-09-27","Part of a notch waits");
+    wheel(middle,-60); require(backend.calendarFrom=="2026-09-27","Turning back drops the part");
+    backend.calendarScrolled=false; backend.setCalendarDate("2026-09-13");
+    settle([&]{return calendar->property("weekSlide").toDouble()==0;});
+    // Up and Down do the same from the keyboard.
+    for(const auto &[key,from]:{std::pair{Qt::Key_Down,"2026-09-20"},std::pair{Qt::Key_Up,"2026-09-13"}}) {
+        require(calendar->property("shortcutsEnabled").toBool(),"Month takes single keys");
+        QTest::keyClick(visualWindow,key); QCoreApplication::processEvents();
+        require(backend.calendarFrom==from,"The arrow keys move Month by a week");
+    }
+    backend.calendarScrolled=false; backend.setCalendarDate("2026-09-13");
+    settle([&]{return calendar->property("weekSlide").toDouble()==0;});
+    // A month's first day is named, so a grid over two months reads clearly.
+    auto monthName=qobject_cast<QQuickItem *>(named(visualRoot,"calendarMonthName-2026-10-01"));
+    require(monthName&&monthName->isVisible()&&monthName->property("text").toString()=="Oct"&&!qobject_cast<QQuickItem *>(named(visualRoot,"calendarMonthName-2026-10-02"))->isVisible(),"The first of a month carries its name");
+    // Hovering a day offers a new event on it.
+    auto addCell=qobject_cast<QQuickItem *>(named(visualRoot,"calendarMonthCell-2026-09-24"));
+    nativeMouse(QEvent::MouseMove,addCell->mapToScene({addCell->width()/2,addCell->height()/2}),Qt::NoButton,Qt::NoButton);
+    settle([&]{return named(visualRoot,"calendarMonthAdd-2026-09-24")!=nullptr;});
+    require(QMetaObject::invokeMethod(named(visualRoot,"calendarMonthAdd-2026-09-24"),"clicked"),"The hovered day's + is a button");
+    settle([&]{return gridEditor->property("opened").toBool();});
+    require(backend.calendarView=="month"&&named(visualRoot,"eventStartDate")->property("text")=="2026-09-24","+ starts an event on that day without leaving Month");
+    wheel(middle,-120); require(backend.calendarFrom=="2026-09-13","The wheel leaves Month alone while the editor is open");
+    call(gridEditor,"close"); settle([&]{return !gridEditor->property("visible").toBool();});
     // Mail's Next row: Day view on the event's day, its card open beside its block as if clicked.
     call(calendar,"showEventInDay",visualA);
     auto dayDetails=named(visualRoot,"eventDetails");
@@ -1045,6 +1103,198 @@ ApplicationWindow { width: 1100; height: 850; visible: true
     backend.setCalendarDate("2026-09-13");
     backend.setCalendarView("week");
     backend.calendarBandRows=0; emit backend.eventsChanged();
+    // Dragging a block moves it by half hours and days; its foot changes the length.
+    {
+        const auto shown=[&](const QVariantList &rows){
+            QJsonArray raw; for(const auto &row:rows) raw.append(QJsonObject::fromVariantMap(row.toMap()));
+            backend.events=calendarPresentation(raw,QDate::fromString(backend.calendarFrom,Qt::ISODate),backend.calendarView=="month"?42:7,QTimeZone("America/Toronto"));
+            emit backend.eventsChanged(); QCoreApplication::processEvents();
+        };
+        const auto item=[&](const char *name){auto found=qobject_cast<QQuickItem *>(findNamed(visualRoot,name)); require(found,name); return found;};
+        const auto pump=[&]{QElapsedTimer t; t.start(); while(t.elapsed()<40) QCoreApplication::processEvents(QEventLoop::AllEvents,5);};
+        const auto hover=[&](const QPointF &at){QTest::mouseMove(visualWindow,at.toPoint()); pump();};
+        // Presses, moves in steps as a hand does, and leaves the button down.
+        const auto pull=[&](const QPointF &from,const QPointF &by){
+            hover(from); QTest::mousePress(visualWindow,Qt::LeftButton,Qt::NoModifier,from.toPoint());
+            for(int step=1;step<=8;++step) QTest::mouseMove(visualWindow,(from+by*step/8.).toPoint());
+            pump(); return from+by;
+        };
+        const auto drop=[&](const QPointF &at){QTest::mouseRelease(visualWindow,Qt::LeftButton,Qt::NoModifier,at.toPoint()); pump();};
+        const auto dragging=[&]{return calendar->property("draggingEvent").toBool();};
+        const auto last=[&]{return backend.moves.last().toList().mid(1);};
+        auto dialog=named(visualRoot,"calendarMoveDialog"), card=named(visualRoot,"eventDetails");
+        const auto closed=[&]{settle([&]{return !dialog->property("visible").toBool()&&!card->property("visible").toBool();});};
+        shown({event()});
+        auto block=item("calendarEvent-event");
+        settle([&]{return block->isVisible()&&block->height()>10;});
+        const double column=calendar->property("width").toDouble()>0?item("calendarSlot-1")->mapToScene({0,0}).x()-item("calendarSlot-0")->mapToScene({0,0}).x():0;
+        const double hour=calendar->property("hourHeight").toDouble();
+        const auto body=[&]{return block->mapToScene({block->width()/2,block->height()/3});};
+        const auto foot=[&]{return block->mapToScene({block->width()/2,block->height()-2});};
+        auto at=pull(body(),{column*2,hour*1.6});
+        require(dragging()&&item("calendarMovePreview-0")->isVisible()&&block->opacity()<.5,"A drag previews the event where it would land and fades the original");
+        const auto preview=plain(calendar->property("dragRows")).toList().first().toMap();
+        require(preview["date"]=="2026-09-15"&&preview["time_display"]=="10:30"&&preview["end_display"]=="11:30","The preview snaps to half hours and names the new time");
+        if(!captureDir.isEmpty()) for(const auto theme:{"graphite","paper"}) { visualRoot->setProperty("testTheme",theme); retainVisual(QString("calendar-drag-week-%1").arg(theme)); }
+        visualRoot->setProperty("testTheme","graphite");
+        drop(at);
+        require(backend.moves.size()==1&&last()==QVariantList{2,90,90}&&!dragging()&&!card->property("visible").toBool(),"Dropping moves the event by day and time without opening its card");
+        at=pull(body(),{column,3}); drop(at);
+        require(backend.moves.size()==2&&last()==QVariantList{1,0,0},"Moving sideways keeps the exact time");
+        at=pull(foot(),{0,hour*.9}); require(plain(calendar->property("dragRows")).toList().first().toMap()["end_display"]=="11:00","The foot previews the new end"); drop(at);
+        require(backend.moves.size()==3&&last()==QVariantList{0,0,60},"Dragging the foot changes only the end");
+        at=pull(foot(),{0,-hour*3}); drop(at);
+        require(backend.moves.size()==4&&last()==QVariantList{0,0,-30},"An event keeps at least half an hour");
+        // Escape, or a change underneath, drops nothing.
+        at=pull(body(),{column,hour*2}); QTest::keyClick(visualWindow,Qt::Key_Escape); QCoreApplication::processEvents();
+        require(!dragging(),"Escape puts the event back"); drop(at);
+        require(backend.moves.size()==4&&!card->property("visible").toBool(),"A cancelled drag neither moves nor opens the event");
+        auto changed=event(); changed["etag"]="v2";
+        at=pull(body(),{column,hour*2}); shown({changed}); require(!dragging(),"A newer version of the event ends the drag"); drop(at);
+        require(backend.moves.size()==4,"A drag of a replaced event moves nothing");
+        closed();
+        // A click still opens the card.
+        shown({event()}); block=item("calendarEvent-event");
+        hover(body()); QTest::mousePress(visualWindow,Qt::LeftButton,Qt::NoModifier,body().toPoint()); drop(body());
+        settle([&]{return card->property("opened").toBool();}); call(card,"close"); closed();
+        require(backend.moves.size()==4,"A click is not a drag");
+        // Events that cannot be edited stay put.
+        const auto stays=[&](QVariantMap value,const char *why){
+            shown({value}); block=item("calendarEvent-event"); const auto end=pull(body(),{column,hour*2});
+            require(!dragging(),why); drop(end); require(backend.moves.size()==4,why); closed();
+        };
+        auto readOnly=event(); readOnly["can_edit"]=false; stays(readOnly,"A read-only event cannot be dragged");
+        auto busy=event(); busy["busy_only"]=true; stays(busy,"A busy block cannot be dragged");
+        auto sending=event(); sending["move_pending"]=true; sending["move_adjustable"]=false; stays(sending,"A move being sent cannot be dragged again");
+        backend.active=false; stays(event(),"Without sync nothing can be dragged"); backend.active=true;
+        // Guests hear about it, so it asks first.
+        auto invited=event(); invited["attendees"]=QVariantList{QVariantMap{{"email","me@example.test"},{"self",true}},QVariantMap{{"email","one@example.test"}},QVariantMap{{"email","two@example.test"}},QVariantMap{{"email","room@example.test"},{"resource",true}}};
+        shown({invited}); block=item("calendarEvent-event"); at=pull(body(),{0,hour}); drop(at);
+        settle([&]{return dialog->property("opened").toBool();});
+        require(backend.moves.size()==4&&item("calendarMoveGuests")->property("text")=="Google will email 2 guests about this change."&&dragging(),"Guests are named before anything is sent, with the preview still shown");
+        if(!captureDir.isEmpty()) retainVisual("calendar-drag-guests");
+        call(item("calendarMoveCancel"),"clicked"); closed();
+        require(!dragging()&&backend.moves.size()==4,"Cancel puts it back");
+        at=pull(body(),{0,hour}); drop(at); settle([&]{return dialog->property("opened").toBool();});
+        call(item("calendarMoveConfirm"),"clicked"); closed();
+        require(backend.moves.size()==5&&last()==QVariantList{0,60,60}&&!dragging(),"Move confirms it");
+        auto adjusting=invited; adjusting["can_edit"]=false; adjusting["move_pending"]=true; adjusting["move_adjustable"]=true;
+        shown({adjusting}); block=item("calendarEvent-event"); at=pull(body(),{0,hour}); drop(at);
+        require(backend.moves.size()==6&&!dialog->property("visible").toBool(),"Adjusting a move still in its Undo time does not ask again");
+        // A repeating event asks which part, and checks it on Google first.
+        auto repeating=event(); repeating["can_edit"]=false; repeating["can_resolve_occurrence"]=true;
+        const QVariantMap original{{"kind","zoned"},{"instant","2026-09-13T13:00:00Z"},{"time_zone","America/Toronto"}};
+        repeating["recurring_selector"]=QVariantMap{{"series_id","series"},{"original_start",original}};
+        repeating["recurring_scopes"]=QVariantMap{{"edit",QStringList{"occurrence","series","following"}}};
+        shown({repeating}); block=item("calendarEvent-event"); const int reads=backend.occurrenceReads;
+        at=pull(body(),{0,hour}); drop(at); settle([&]{return dialog->property("opened").toBool();});
+        require(dialog->property("scope")=="occurrence"&&item("calendarMoveScope-series")->isEnabled()&&item("calendarMoveScope-following")->isEnabled(),"A new time may apply to any part of the series, this occurrence first");
+        if(!captureDir.isEmpty()) retainVisual("calendar-drag-repeating");
+        call(item("calendarMoveScope-series"),"clicked"); call(item("calendarMoveConfirm"),"clicked");
+        require(backend.occurrenceReads==reads+1&&backend.lastOccurrenceSelector["scope"]=="series"&&backend.lastOccurrenceSelector["action"]=="edit"&&backend.moves.size()==6,"The chosen scope is read before anything moves");
+        emit backend.calendarOccurrenceReadFinished(backend.lastOccurrenceCorrelation,false,{},"Scripted refusal.");
+        require(dialog->property("visible").toBool()&&item("calendarMoveFeedback")->property("text")=="Scripted refusal.","A failed check stays in the dialog");
+        call(item("calendarMoveConfirm"),"clicked");
+        emit backend.calendarOccurrenceReadFinished(backend.lastOccurrenceCorrelation,true,{{"event_id","series"},{"etag","m1"},{"event",QVariantMap{{"can_edit",true},{"start","2026-09-06T09:00:00-04:00"},{"end","2026-09-06T10:00:00-04:00"}}},{"recurring",QVariantMap{{"scope","series"},{"series_id","series"}}}},{});
+        closed();
+        const auto moved=backend.moves.last().toList().first().toMap();
+        require(backend.moves.size()==7&&last()==QVariantList{0,60,60}&&moved["event_id"]=="series"&&moved["recurring_context"].toMap()["scope"]=="series"&&!dragging(),"The checked series is what moves");
+        at=pull(body(),{column,0}); drop(at); settle([&]{return dialog->property("opened").toBool();});
+        require(!item("calendarMoveScope-series")->isEnabled()&&!item("calendarMoveScope-following")->isEnabled()&&item("calendarMoveDayNote")->isVisible(),"Another day applies to this occurrence only, and says why");
+        call(item("calendarMoveCancel"),"clicked"); closed();
+        // All-day events move by day along Week's band.
+        auto allDay=event(); allDay["all_day"]=true; allDay["start"]="2026-09-14"; allDay["end"]="2026-09-15";
+        shown({allDay}); auto chip=item("calendarAllDay-event"); settle([&]{return chip->isVisible()&&chip->width()>0;});
+        at=pull(chip->mapToScene({chip->width()/2,chip->height()/2}),{column*3,4});
+        require(calendar->property("dayTarget")=="2026-09-17"&&item("calendarDragLabel")->isVisible(),"The band marks the day under the pointer");
+        drop(at); require(backend.moves.size()==8&&last()==QVariantList{3,0,0},"An all-day event moves by days");
+        // Month moves by day and keeps the time.
+        backend.setCalendarView("month"); shown({event()}); pump();
+        auto from=item("calendarMonthEvent-event"), to=item("calendarMonthCell-2026-09-24"); settle([&]{return from->isVisible()&&from->width()>0;});
+        const auto begin=from->mapToScene({from->width()/3,from->height()/2}), finish=to->mapToScene({to->width()/2,to->height()/2});
+        at=pull(begin,finish-begin);
+        require(calendar->property("dayTarget")=="2026-09-24","Month marks the day under the pointer");
+        if(!captureDir.isEmpty()) retainVisual("calendar-drag-month");
+        wheel(finish,-120); require(backend.calendarFrom=="2026-09-13","The wheel waits for the drag");
+        drop(at); require(backend.calendarView=="month"&&backend.moves.size()==9&&last()==QVariantList{11,0,0}&&!card->property("visible").toBool(),"Month moves the event to that day at its time");
+        at=pull(begin,finish-begin); QTest::keyClick(visualWindow,Qt::Key_Escape); QCoreApplication::processEvents(); drop(at);
+        require(backend.moves.size()==9&&!dragging()&&backend.calendarView=="month","Escape puts it back in Month too");
+        call(item("calendarMonthEvent-event"),"clicked"); settle([&]{return card->property("opened").toBool();}); call(card,"close"); closed();
+        backend.setCalendarView("week");
+    }
+    {   // Someone else's event can be deleted, by button or key; the words say what that does.
+        const auto root=visualRoot;
+        auto details=named(root,"eventDetails"), editor=named(root,"eventEditor"), title=named(root,"eventTitle"), directDeleteDialog=named(root,"eventDetailsDeleteConfirmation");
+        const auto pump=[&]{QElapsedTimer t; t.start(); while(t.elapsed()<40) QCoreApplication::processEvents(QEventLoop::AllEvents,5);};
+        const auto openEditor=[&](const QVariantMap &value) { editor->setProperty("editEvent",value); call(editor,"openForDate","2026-09-13"); settle([&]{return editor->property("opened").toBool();}); };
+        backend.events={original}; emit backend.eventsChanged(); pump();
+        const auto press=[&](int key) { QTest::keyClick(visualWindow,Qt::Key(key)); pump(); };
+        const auto shown=[&](const char *name) { auto found=qobject_cast<QQuickItem *>(findNamed(root,name)); return found&&found->isVisible(); };
+        const auto openCard=[&](const QVariantMap &value) { call(details,"openAt",value,QVariant{}); settle([&]{return details->property("opened").toBool();}); };
+        auto invited=original; invited["can_edit"]=false; invited["can_rsvp"]=true; invited["organized"]=false; invited["organizer"]="host@example.test"; invited["self_response"]="accepted";
+        invited["attendees"]=QVariantList{QVariantMap{{"email","host@example.test"}},QVariantMap{{"email","self@example.test"},{"self",true}}};
+        openCard(invited);
+        require(shown("eventScopedCancel")&&!shown("eventEditButton")&&shown("eventGoing"),"an invitation offers Delete and an answer, not Edit");
+        if(!captureDir.isEmpty()) visualWindow->grabWindow().save(captureDir+"/calendar-invited-card.png");
+        const auto before=backend.writes;
+        press(Qt::Key_Delete); settle([&]{return directDeleteDialog->property("opened").toBool();});
+        const auto words=directDeleteDialog->property("message").toString();
+        require(words.contains("from your calendar?")&&words.contains("other guests keep it")&&backend.writes==before,"the key asks, and says only your copy goes");
+        if(!captureDir.isEmpty()) { settle([&]{return directDeleteDialog->property("opacity").toDouble()==1;}); visualWindow->grabWindow().save(captureDir+"/calendar-invited-delete.png"); }
+        press(Qt::Key_Escape); settle([&]{return !directDeleteDialog->property("visible").toBool();});
+        require(backend.writes==before&&details->property("opened").toBool(),"Esc keeps the event and its card");
+        press(Qt::Key_Backspace); settle([&]{return directDeleteDialog->property("opened").toBool();});
+        press(Qt::Key_Return); settle([&]{return !details->property("visible").toBool();});
+        require(backend.writes==before+1&&backend.lastWrite["kind"]=="delete"&&backend.lastWrite["event_id"]==invited["event_id"],"confirming deletes the invitation");
+        // Your own event keeps the usual words, and a read-only one has no Delete at all.
+        openCard(original); press(Qt::Key_Delete); settle([&]{return directDeleteDialog->property("opened").toBool();});
+        require(directDeleteDialog->property("message").toString().contains("Google may notify guests"),"your own event names its guests");
+        call(directDeleteDialog,"reject"); settle([&]{return !directDeleteDialog->property("visible").toBool();}); call(details,"close"); settle([&]{return !details->property("visible").toBool();});
+        auto readOnly=original; readOnly["can_edit"]=false; readOnly["can_delete"]=false;
+        openCard(readOnly); press(Qt::Key_Delete);
+        require(!shown("eventScopedCancel")&&!directDeleteDialog->property("visible").toBool()&&backend.writes==before+1,"a read-only event cannot be deleted");
+        call(details,"close"); settle([&]{return !details->property("visible").toBool();});
+        // An invited series: this one or all of them; "following" is the host's.
+        auto series=invited; series["can_delete"]=false; series["can_rsvp"]=false; series["recurring"]=true;
+        series["recurring_scopes"]=QVariantMap{{"edit",QVariantList{}},{"delete",QVariantList{"occurrence","series"}},{"rsvp",QVariantList{"occurrence","series"}}};
+        openCard(series);
+        require(shown("eventScopedCancel")&&shown("eventDeleteSeries")&&!shown("eventEditButton"),"an invited series offers both deletions");
+        call(details,"close"); settle([&]{return !details->property("visible").toBool();});
+        // Grey buttons say why.
+        openCard(invited); require(!shown("eventBlockedReason"),"nothing to explain when it works");
+        backend.capability=false; emit backend.accountsChanged(); pump();
+        require(shown("eventBlockedReason")&&named(root,"eventBlockedReason")->property("text").toString().contains("only read"),"read-only access is explained");
+        press(Qt::Key_Delete); require(!directDeleteDialog->property("visible").toBool(),"the key obeys the same limits");
+        backend.capability=true; emit backend.accountsChanged(); backend.active=false; emit backend.googleSyncChanged(); pump();
+        require(named(root,"eventBlockedReason")->property("text").toString().contains("Start sync"),"paused sync is explained");
+        backend.active=true; emit backend.googleSyncChanged(); pump(); call(details,"close"); settle([&]{return !details->property("visible").toBool();});
+
+        // Leaving the editor with something typed asks first.
+        auto discard=named(root,"eventDiscardConfirmation");
+        openEditor(original); settle([&]{return editor->property("opened").toBool();});
+        require(!editor->property("unsaved").toBool(),"an untouched event has nothing to lose");
+        press(Qt::Key_Escape); settle([&]{return !editor->property("visible").toBool();});
+        openEditor(original); settle([&]{return editor->property("opened").toBool();});
+        named(root,"eventEndTime")->setProperty("text","11:30"); require(editor->property("unsaved").toBool(),"a changed time counts");
+        press(Qt::Key_Escape); settle([&]{return discard->property("opened").toBool();});
+        require(editor->property("opened").toBool()&&discard->property("title")=="Discard your changes?","Esc asks before losing changes");
+        if(!captureDir.isEmpty()) { settle([&]{return discard->property("opacity").toDouble()==1;}); visualWindow->grabWindow().save(captureDir+"/calendar-editor-discard.png"); }
+        call(discard,"reject"); settle([&]{return !discard->property("visible").toBool();});
+        require(editor->property("opened").toBool()&&named(root,"eventEndTime")->property("text")=="11:30","Cancel keeps the editor and its fields");
+        // Another event's Edit waits for the answer too.
+        auto other=original; other["id"]="other"; other["event_id"]="other-event"; other["title"]="Another event";
+        QMetaObject::invokeMethod(details,"editRequested",Q_ARG(QVariant,other)); settle([&]{return discard->property("opened").toBool();});
+        require(title->property("text")=="Original title","the open event is not replaced yet");
+        call(discard,"accept"); settle([&]{return editor->property("opened").toBool()&&title->property("text")=="Another event";});
+        require(!editor->property("unsaved").toBool(),"the other event opens clean");
+        QMetaObject::invokeMethod(editor,"leave",Q_ARG(QVariant,QVariant())); settle([&]{return !editor->property("visible").toBool();});
+        // A new event counts once something is typed; its suggested times do not.
+        call(calendar,"createEvent"); settle([&]{return editor->property("opened").toBool();});
+        named(root,"eventStartTime")->setProperty("text","08:00"); require(!editor->property("unsaved").toBool(),"times alone are no loss");
+        title->setProperty("text","Draft"); press(Qt::Key_Escape); settle([&]{return discard->property("opened").toBool();});
+        require(discard->property("title")=="Discard this event?","a new event has its own words");
+        press(Qt::Key_Return); settle([&]{return !editor->property("visible").toBool();});
+    }
     calendar->setProperty("visible", false); require(!backend.mailActive, "Hidden Calendar stops count queries");
     visualWindow->close();
     require(!qmlError, "Actual controls run without QML binding errors");

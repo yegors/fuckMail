@@ -2,6 +2,34 @@
 
 Notable changes to fuckMail. There are no tagged releases yet; everything is unreleased.
 
+## 2026-12-22
+
+- Calendar's Month view scrolls by week: turn the mouse wheel, swipe on a trackpad, or press `↑` / `↓`. The title follows the month filling the middle of the grid, and the first of each month shows its name.
+- A **Today** / **This week** / **This month** button sits beside the date control in every Calendar view. It turns the accent colour once you've moved away. `T` does the same, and brings the current time into view if you're already there.
+- Pointing at a day in Month shows a **+** that starts an event on that day.
+- Drag an event to move it: to another time or day in Day and Week, or to another day in Month and Week's all-day row. Drag the foot of an event to change its length. `Esc` puts it back, and Undo is offered before anything is sent to Google.
+- A dragged event with guests asks first, since Google emails them. A repeating one asks which occurrences to change; moving to another day applies to that occurrence only.
+- The wheel turns the pages of Calendar's date picker, and picking the current month there opens on today.
+- `T`, or picking another day in the week or month already shown, no longer slides the view as if it had moved.
+- Mail counts stay on Calendar's days while the next dates load.
+- Any event on a calendar you can write to can be deleted, not only ones you organized: invitations, events Gmail made and locked events too. The confirmation says when only your copy goes. `Delete` works on an open event.
+- **Yes**, **Maybe** and **No** now work on invitations they used to refuse: locked events, meetings from other video services, and an invitation to a single day of a repeating event.
+- Closing the event editor with `Esc` or ✕ asks before discarding what you've typed. It used to drop it.
+- An event you can't change right now says why: read-only calendar access, or paused sync.
+- An event's overlap warning no longer counts events you declined.
+- The buttons under a conversation (Reply, Forward, Delay or Done) always show. In a long email they stay at the bottom of the window, and settle into place at the end.
+- **Reply all** is offered when the last message is your own and has others on Cc. It was missing, so Reply left out people you had just added. Reply also answers that last message now, not the one before it.
+- Security updates to the libraries that clean the HTML you write, build outgoing mail, and read web addresses and JSON.
+- fuckMail and `fm` no longer report an unexpected engine process when the engine was killed and a new one is just starting; they connect to the new one.
+- A link shows as clickable as soon as the pointer enters a message, not only once the pointer moves again.
+- An opened reply settles within its time limit on a slow computer too, instead of following the thread for much longer.
+- `scripts/dev.sh bootstrap` rebuilds its Python environment when the Python it was made with is gone.
+
+## 2026-12-17
+
+- A reply with numbered points ("2. OK") just above "On …, … wrote:" no longer hides those points behind "···" as if they were the quote.
+- Delay and Done under a thread take the first click while the thread is still being marked read. They used to ignore clicks for that moment.
+
 ## 2026-12-09
 
 - Unfolding a reply's quote with "···" no longer scrolls what you've written out of view.

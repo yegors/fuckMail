@@ -57,21 +57,28 @@ void MailBackend::setCalendarMailActivityContext(bool active, bool combined) {
 }
 
 void MailBackend::refreshCalendarMailActivity() {
-    if (!m_calendarMailActivityActive || m_shutdown) return;
+    // Weeks scrolling past ask once, when they stop.
+    if (!m_calendarMailActivityActive || m_shutdown || m_calendarScrollTimer.isActive()) return;
     // Counts cover the whole month window, so day/week/month switches reuse them.
-    const auto window = calendarBaseWindow(m_calendarDate);
+    const auto window = calendarScrolled() ? calendarWindow(calendarFrom(), 42) : calendarBaseWindow(m_calendarDate);
     const auto from = window.from;
     const auto to = QDate::fromString(from, Qt::ISODate).addDays(window.days).toString(Qt::ISODate);
     const auto account = m_calendarMailActivityCombined ? QString{} : m_account;
     QJsonArray accounts;
     for (const auto &entry : m_accounts) accounts.append(entry.toMap().value("id").toString());
-    const auto scope = QString::fromUtf8(QJsonDocument(QJsonArray{from, to, account, accounts,
+    const auto owner = QString::fromUtf8(QJsonDocument(QJsonArray{account, accounts,
         m_preferences.value("calendar_display_time_zone").toString(), m_connected}).toJson(QJsonDocument::Compact));
+    const auto scope = from + '/' + to + '/' + owner;
     const bool newScope = scope != m_calendarMailActivityScope;
     if (newScope) {
         m_calendarMailActivityScope = scope; m_calendarMailActivityStamp.clear(); ++m_calendarMailActivityGeneration;
         m_calendarMailActivityBusy = false;
+        // Counts are kept by date, so other dates for the same owner keep the
+        // ones already read until the reply.
+        const auto kept = owner == m_calendarMailActivityOwner ? m_calendarMailActivity.value("by_date") : QVariant{};
+        m_calendarMailActivityOwner = owner;
         m_calendarMailActivity = {{"state", "loading"}, {"from", from}, {"to", to}};
+        if (kept.isValid()) m_calendarMailActivity["by_date"] = kept;
         emit calendarMailActivityChanged();
     }
     if (!m_connected || (!m_calendarMailActivityCombined && account.isEmpty())) {
@@ -313,8 +320,8 @@ void MailBackend::applyCalendarSearchCommit(const QVariantMap &terms) {
         return;
     }
     // with: alone shows this month with them.
-    if (people && !words && (m_calendarView != "month" || m_calendarDate != todayDate())) {
-        m_calendarView = "month"; m_calendarDate = todayDate();
+    if (people && !words && (m_calendarView != "month" || m_calendarDate != todayDate() || calendarScrolled())) {
+        m_calendarView = "month"; m_calendarDate = todayDate(); m_calendarScroll = {};
         rememberCalendarPlace(); showCalendarRange();
     }
 }

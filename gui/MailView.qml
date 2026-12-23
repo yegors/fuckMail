@@ -88,6 +88,15 @@ Item {
     }
     readonly property bool anyUnread: members.some(function(m) { return m.unread })
     readonly property bool anyStarred: members.some(function(m) { return m.starred })
+    // When the reader's Delay or Done was last clicked, in ms since the epoch.
+    property real heldClickedAt: 0
+    // Whether this click on Delay or Done should run: not the second half of
+    // a double click, which would land on the button the first one swapped in.
+    function heldClickAccepted() {
+        const now = Date.now(), repeat = now - heldClickedAt < Qt.styleHints.mouseDoubleClickInterval
+        heldClickedAt = now
+        return !repeat
+    }
     // Inbox and All mail list conversations as framed cards; Sent, Drafts,
     // Spam and Trash keep plain rows. A card's item is the card, then the
     // gap to the next; its legend stands above it, in the gap before.
@@ -478,6 +487,58 @@ Item {
     component ReaderAction: FmButton {
         leftPadding: 14; rightPadding: 14
         font.pointSize: Theme.fontPoints(12); font.weight: Font.Medium
+    }
+    // The buttons at the end of a thread. While their place is below the
+    // reader's view they stand at its foot instead, over the thread, so they
+    // always show. The place keeps its height, so nothing moves as they settle.
+    component ReaderFooter: Item {
+        id: footer
+        default property alias actions: footerButtons.data
+        required property Flickable view
+        required property real sideMargin
+        // Where the column holding this starts in the view's content.
+        property real columnTop: 0
+        property bool docks: true
+        // A line to show with the buttons while they are docked.
+        property string note: ""
+        property color noteColor: Theme.subtle
+        readonly property real noteRoom: note.length ? footerNote.height + 8 : 0
+        readonly property real restingFoot: columnTop + y + height + 12
+        // How far their place lies below the view, note included.
+        readonly property real sunk: visible && docks ? Math.max(0, restingFoot + noteRoom - view.contentY - view.height) : 0
+        readonly property bool docked: sunk > 0
+        readonly property real lift: Math.min(1, sunk / 16)
+        // The part of the view they cover while docked.
+        readonly property real cover: height - 13 + 12 + noteRoom
+        implicitHeight: footerButtons.implicitHeight + 25
+        // Over the messages while docked. In its place it is part of the thread,
+        // so an open reply floating past covers it.
+        z: docked ? 1 : 0
+        transform: Translate { y: footer.docked ? -footer.sunk : 0 }
+        Rectangle {
+            visible: footer.docked
+            x: -footer.sideMargin; y: 13 * footer.lift
+            width: footer.view.width; height: footer.height - y + 12 + footer.noteRoom
+            color: Theme.bg0
+            // The bar keeps the pointer from the messages underneath; the
+            // wheel still scrolls the thread.
+            MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; hoverEnabled: true; onWheel: wheel => wheel.accepted = false }
+        }
+        Rectangle {
+            readonly property real reach: footer.docked ? footer.sideMargin * footer.lift : 0
+            x: -reach; y: footer.docked ? 13 * footer.lift : 0
+            width: footer.width + reach * 2; height: 1
+            color: footer.docked ? Theme.line : Theme.inkAlpha(.07)
+        }
+        Flow { id: footerButtons; y: 25; width: parent.width; spacing: 6 }
+        Text {
+            id: footerNote; objectName: footer.objectName + "Note"
+            visible: footer.docked && text.length > 0
+            y: footer.height + 8; width: parent.width; height: Math.ceil(Theme.fontSize(11.5) * 1.5)
+            text: footer.note; color: footer.noteColor
+            font.family: Theme.fontFamily; font.pointSize: Theme.fontPoints(11.5)
+            elide: Text.ElideRight; textFormat: Text.PlainText
+        }
     }
     // Folder tab: a 12px mono caps name, dimmed until chosen; the chosen one
     // stands on a 2px amber rule along the foot of the 30px header row.
@@ -905,8 +966,21 @@ Item {
     function toggleThreadSummary() {
         if (threadSummaryBusy) return
         const result = threadSummaryResult
+        summaryFollowed = threadSummaryOpen && result && !result.stale ? "" : expansionKey
         if (!result || (result.stale && !threadSummaryOpen)) { showThreadSummary(true); assistance.start("thread", "") }
         else showThreadSummary(!threadSummaryOpen)
+    }
+    // The summary opens at the end of the thread, but its button shows
+    // anywhere in it: the reader scrolls to a summary just asked for, and
+    // follows it as it is written, until it is scrolled by hand.
+    property string summaryFollowed: ""
+    function revealThreadSummary() {
+        if (!summaryFollowed.length || summaryFollowed !== expansionKey || !threadSummary.visible || replyOpen) return
+        const bottom = Math.max(0, reader.contentHeight - reader.height), top = readerColumn.y + readerActions.y - 12
+        const target = Math.min(bottom, top, readerColumn.y + threadSummary.y + threadSummary.height + 24 - reader.height)
+        if (target <= reader.contentY + .5) return
+        revealScroll.stop(); revealScroll.from = reader.contentY; revealScroll.to = target; revealScroll.start()
+        backend.remember("readerY", target)
     }
     // Attachment cards a click folded away, by message, for this session.
     property var collapsedAttachments: ({})
@@ -1189,24 +1263,25 @@ Item {
     }
     // The kind of message being written under this thread, if any.
     readonly property string composingMode: replyOpen && members.length > 0 ? (backend.draft.mode || "reply") : ""
-    // Reply all shows while the thread's reply offers it; writing a forward,
-    // whose draft cannot say, does not hide it. Before any reply is begun,
-    // the recipients of the message a reply would answer decide.
-    property var replyAllThreads: ({})
+    // Reply all shows when the message a reply answers has others on it: the
+    // one being answered while a reply or forward is open, else the one Reply
+    // would answer. A draft speaks only for the message it answers, so one
+    // left from earlier in the thread doesn't hide people added since. Without
+    // its draft, the message's recipients decide.
+    property var replyAllSources: ({})
     readonly property bool replyAllAvailable: {
-        const mode = backend.draft.mode || "reply", known = replyAllThreads[backend.account + "/" + backend.selectedId]
-        if (backend.draft.reply_all_available !== undefined && (mode === "reply" || mode === "reply_all")) return backend.draft.reply_all_available === true
-        if (known !== undefined) return known === true
-        const source = backend.replySource || latest.id
+        const source = composingMode && backend.draft.source_message_id || backend.replySource || latest.id
+        const known = replyAllSources[backend.account + "/" + source]
+        if (known !== undefined) return known
         const message = members.find(function(member) { return member.id === source })
         return !!message && replyAllFor(message)
     }
     // With others on the thread, Reply all is the reply offered first.
     readonly property bool replyAllFirst: replyAllAvailable && backend.folder !== "sent"
     function noteReplyAll() {
-        const mode = backend.draft.mode || "reply", key = backend.account + "/" + backend.selectedId
-        if (backend.draft.reply_all_available === undefined || (mode !== "reply" && mode !== "reply_all") || replyAllThreads[key] === (backend.draft.reply_all_available === true)) return
-        const next = Object.assign({}, replyAllThreads); next[key] = backend.draft.reply_all_available === true; replyAllThreads = next
+        const draft = backend.draft, mode = draft.mode || "reply", key = backend.account + "/" + draft.source_message_id, offered = draft.reply_all_available === true
+        if (!draft.source_message_id || draft.source_unavailable || draft.reply_all_available === undefined || (mode !== "reply" && mode !== "reply_all") || replyAllSources[key] === offered) return
+        const next = Object.assign({}, replyAllSources); next[key] = offered; replyAllSources = next
     }
     // Reply, Reply all and Forward stay under the thread while one is being
     // written. The one being written brings it into view; another turns it
@@ -1233,7 +1308,7 @@ Item {
         // A reply turned into a forward, or back, fades in as it changes.
         if (replyRevealIdentity !== composerIdentity && reply.visible) replyOpening.restart()
         replyRevealIdentity = composerIdentity
-        replyReveal.pass = 0; replyReveal.stable = 0; replyReveal.lastHeight = -1; replyReveal.focused = false; replyReveal.scrolled = false
+        replyReveal.startedAt = Date.now(); replyReveal.stable = 0; replyReveal.lastHeight = -1; replyReveal.focused = false; replyReveal.scrolled = false
         replyPinned = true
         replyReveal.restart()
     }
@@ -1245,17 +1320,20 @@ Item {
     Timer {
         id: replyReveal
         objectName: "replyReveal"
+        // A pass takes a frame, however long that is, so the limits are
+        // measured in time and not in passes.
         interval: 16; repeat: true
-        property int pass: 0
+        property double startedAt: 0
+        property double heldSince: 0
         property int stable: 0
         property real lastHeight: -1
         property bool focused: false
         property bool scrolled: false
         onTriggered: {
             if (!mail.visible || !mail.replyOpen || mail.replyRevealIdentity !== mail.composerIdentity) { stop(); return }
-            ++pass
-            const height = reader.contentHeight
+            const now = Date.now(), height = reader.contentHeight
             stable = height === lastHeight ? stable+1 : 0
+            if (!stable) heldSince = now
             lastHeight = height
             if (reply.visible && reply.height > 0) {
                 const bottom = Math.max(0, height - reader.height)
@@ -1277,7 +1355,9 @@ Item {
                 backend.remember("readerY", target)
                 if (!focused) { reply.focusEditor(); focused = true }
             }
-            if (((stable >= 15 && mail.members.length > 0) || pass >= 190) && !revealScroll.running) stop()
+            // A few passes too: right after a stall, the layout may still be due.
+            const held = stable >= 3 && now - heldSince >= 250 && mail.members.length > 0
+            if ((held || now - startedAt >= 3000) && !revealScroll.running) stop()
         }
         // Left floating over the message it answers, the reply isn't followed.
         onRunningChanged: if (!running) mail.replyPinned = mail.replyWhollyShown()
@@ -1343,7 +1423,7 @@ Item {
     }
     // After Send the sent message takes the box's place and the thread gets
     // shorter. The reader never rests past its end and shows the sent message
-    // whole, until the height has held for 250 ms (1.5 s at most) or the
+    // whole above the buttons, until the height has held for 250 ms (1.5 s at most) or the
     // reader is scrolled.
     Timer {
         id: sentReveal
@@ -1358,7 +1438,7 @@ Item {
             let target = Math.min(reader.contentY, bottom)
             const loader = memberRepeater.itemAt(mail.members.length - 1), sent = loader ? loader.item : null
             if (sent && sent.visible && sent.height > 0)
-                target = Math.min(bottom, Math.max(target, sent.mapToItem(reader.contentItem, 0, sent.height).y + 24 - reader.height))
+                target = Math.min(bottom, Math.max(target, sent.mapToItem(reader.contentItem, 0, sent.height).y + Math.max(24, readerActions.visible ? readerActions.height + readerActions.noteRoom + 12 : 0) - reader.height))
             if (Math.abs(reader.contentY - target) > .5) { reader.cancelFlick(); reader.contentY = target }
         }
         onTriggered: {
@@ -2229,7 +2309,7 @@ Item {
                     HoverHandler { onPointChanged: readerBar.pointerMoved(point.scenePosition) }
                     onMovementEnded: { if (!mail.restoring) backend.remember("readerY",contentY); mail.replyPinned = mail.replyWhollyShown() }
                     // Scrolling takes over from a reply being brought into view.
-                    onMovementStarted: { replyReveal.stop(); revealScroll.stop(); sentReveal.stop(); matchReveal.stop(); mail.replyPinned = false; mail.visitScrollTouched = true }
+                    onMovementStarted: { replyReveal.stop(); revealScroll.stop(); sentReveal.stop(); matchReveal.stop(); mail.summaryFollowed = ""; mail.replyPinned = false; mail.visitScrollTouched = true }
                     onHeightChanged: mail.keepReplyInView(false)
                     // A shorter thread never leaves the reader past its end.
                     onContentHeightChanged: { if (sentReveal.running) sentReveal.follow(); mail.keepReplyInView(false) }
@@ -2752,42 +2832,47 @@ Item {
                                 }
                             }
                         }
-                        Item {
+                        ReaderFooter {
                             id: readerActions; objectName: "conversationActionsRow"
+                            view: reader; sideMargin: readerPane.margin; columnTop: readerColumn.y
+                            // An open reply stands at the foot itself, with its own buttons.
+                            docks: !mail.replyOpen
+                            note: mail.readerNote; noteColor: mail.readerNote === mail.failureNote ? Theme.error : Theme.subtle
                             visible: mail.members.length > 0 && !mail.thread.is_outgoing && !mail.thread.remote && !mail.binMode
                             Layout.fillWidth: true; Layout.bottomMargin: visible ? 8 : 0
-                            implicitHeight: readerButtons.implicitHeight + 25
-                            Rectangle { width: parent.width; height: 1; color: Theme.inkAlpha(.07) }
-                            Flow {
-                                id: readerButtons; y: 25; width: parent.width; spacing: 6
-                                ReaderAction { objectName: "replyAllButton"; visible: mail.replyAllFirst; text: "Reply all"; iconName: "replyAll"; prominent: mail.composingMode === "" || mail.composingMode === "reply_all"; outlined: !prominent; enabled: mail.newMessageAvailable; onClicked: mail.compose("reply_all") }
-                                ReaderAction { objectName: "replyButton"; text: "Reply"; iconName: "reply"; prominent: mail.composingMode === "reply" || (mail.composingMode === "" && !mail.replyAllFirst); outlined: !prominent; visible: backend.folder !== "sent"; enabled: mail.newMessageAvailable; onClicked: mail.compose("reply") }
-                                ReaderAction { objectName: "forwardButton"; text: "Forward"; iconName: "forward"; prominent: mail.composingMode === "forward"; outlined: !prominent; enabled: mail.newMessageAvailable; onClicked: mail.compose("forward") }
-                                Item { width: 13; height: 32; Rectangle { x: 6; y: 6; width: 1; height: 20; color: Theme.line2 } }
-                                ReaderAction { objectName: "delayConversationButton"; visible: !mail.anyStarred && backend.folder !== "sent"; text: "Delay"; iconName: "clock"; outlined: true; enabled: !backend.mutationInFlight && mail.canMutate; tip: "Hold this conversation for later · D"; onClicked: backend.setStarred(true) }
-                                ReaderAction { objectName: "doneConversationButton"; visible: mail.anyStarred && backend.folder !== "sent"; text: "Done"; iconName: "check"; outlined: true; enabled: !backend.mutationInFlight && mail.canMutate; tip: "Clear unread and stars · E"; onClicked: backend.doneConversation() }
-                                Item { visible: summarizeThread.visible; width: 13; height: 32; Rectangle { x: 6; y: 6; width: 1; height: 20; color: Theme.line2 } }
-                                FmButton {
-                                    id: summarizeThread; objectName: "summarizeConversation"
-                                    readonly property bool open: mail.threadSummaryOpen || mail.threadSummaryBusy
-                                    visible: mail.members.length > 1 && assistance.summariesEnabled
-                                    enabled: mail.threadSummaryBusy || ((!assistance.busy || !!mail.threadSummaryResult) && backend.connected)
-                                    iconName: "summary"; iconSize: 14; implicitWidth: 32; implicitHeight: 32
-                                    leftPadding: 0; rightPadding: 0; topPadding: 0; bottomPadding: 0
-                                    foreground: open || hovered ? Theme.ai : Theme.inkAlpha(.7); hoverBrightness: 1
-                                    tip: mail.threadSummaryBusy ? "Summarizing the thread on this machine" : !mail.threadSummaryResult ? "Summarize the whole thread" : mail.threadSummaryOpen ? "Hide the thread summary" : "Show the thread summary"
-                                    background: Rectangle {
-                                        radius: 5; color: summarizeThread.open ? Theme.withAlpha(Theme.ai, .12) : summarizeThread.hovered ? Theme.inkAlpha(.05) : "transparent"
-                                        border.color: summarizeThread.visualFocus ? Theme.focusBorder : summarizeThread.open ? Theme.withAlpha(Theme.ai, .45) : Theme.line2
-                                    }
-                                    onClicked: mail.toggleThreadSummary()
+                            ReaderAction { objectName: "replyAllButton"; visible: mail.replyAllFirst; text: "Reply all"; iconName: "replyAll"; prominent: mail.composingMode === "" || mail.composingMode === "reply_all"; outlined: !prominent; enabled: mail.newMessageAvailable; onClicked: mail.compose("reply_all") }
+                            ReaderAction { objectName: "replyButton"; text: "Reply"; iconName: "reply"; prominent: mail.composingMode === "reply" || (mail.composingMode === "" && !mail.replyAllFirst); outlined: !prominent; visible: backend.folder !== "sent"; enabled: mail.newMessageAvailable; onClicked: mail.compose("reply") }
+                            ReaderAction { objectName: "forwardButton"; text: "Forward"; iconName: "forward"; prominent: mail.composingMode === "forward"; outlined: !prominent; enabled: mail.newMessageAvailable; onClicked: mail.compose("forward") }
+                            Item { width: 13; height: 32; Rectangle { x: 6; y: 6; width: 1; height: 20; color: Theme.line2 } }
+                            // Delay and Done stay clickable while another change saves (the read on
+                            // open, say): the backend runs a change taken meanwhile next. They share
+                            // one spot, so the second click of a double click is dropped rather than
+                            // undoing the first.
+                            ReaderAction { objectName: "delayConversationButton"; visible: !mail.anyStarred && backend.folder !== "sent"; text: "Delay"; iconName: "clock"; outlined: true; enabled: mail.canMutate; tip: "Hold this conversation for later · D"; onClicked: if (mail.heldClickAccepted()) backend.setStarred(true) }
+                            ReaderAction { objectName: "doneConversationButton"; visible: mail.anyStarred && backend.folder !== "sent"; text: "Done"; iconName: "check"; outlined: true; enabled: mail.canMutate; tip: "Clear unread and stars · E"; onClicked: if (mail.heldClickAccepted()) backend.doneConversation() }
+                            Item { visible: summarizeThread.visible; width: 13; height: 32; Rectangle { x: 6; y: 6; width: 1; height: 20; color: Theme.line2 } }
+                            FmButton {
+                                id: summarizeThread; objectName: "summarizeConversation"
+                                readonly property bool open: mail.threadSummaryOpen || mail.threadSummaryBusy
+                                visible: mail.members.length > 1 && assistance.summariesEnabled
+                                enabled: mail.threadSummaryBusy || ((!assistance.busy || !!mail.threadSummaryResult) && backend.connected)
+                                iconName: "summary"; iconSize: 14; implicitWidth: 32; implicitHeight: 32
+                                leftPadding: 0; rightPadding: 0; topPadding: 0; bottomPadding: 0
+                                foreground: open || hovered ? Theme.ai : Theme.inkAlpha(.7); hoverBrightness: 1
+                                tip: mail.threadSummaryBusy ? "Summarizing the thread on this machine" : !mail.threadSummaryResult ? "Summarize the whole thread" : mail.threadSummaryOpen ? "Hide the thread summary" : "Show the thread summary"
+                                background: Rectangle {
+                                    radius: 5; color: summarizeThread.open ? Theme.withAlpha(Theme.ai, .12) : summarizeThread.hovered ? Theme.inkAlpha(.05) : "transparent"
+                                    border.color: summarizeThread.visualFocus ? Theme.focusBorder : summarizeThread.open ? Theme.withAlpha(Theme.ai, .45) : Theme.line2
                                 }
+                                onClicked: mail.toggleThreadSummary()
                             }
                         }
                         // The whole thread's summary, written on this machine on request.
                         SummaryCard {
                             id: threadSummary; objectName: "threadSummary"
                             visible: readerActions.visible && showing && (busy || failed || mail.threadSummaryOpen)
+                            onVisibleChanged: Qt.callLater(mail.revealThreadSummary)
+                            onHeightChanged: Qt.callLater(mail.revealThreadSummary)
                             Layout.fillWidth: true; Layout.bottomMargin: visible ? 16 : 0
                             title: "Thread summary"; label: ((mail.thread.categories || [])[0] || {}).name || ""
                             stages: ["Reading " + mail.members.length + " messages…", "Summarizing the thread…"]
@@ -2817,28 +2902,27 @@ Item {
                             HoverHandler { id: noteHover }
                         }
                         // Spam and Trash replace Reply, Forward and Delay.
-                        Item {
+                        ReaderFooter {
                             id: binActions; objectName: "binActionsRow"
+                            view: reader; sideMargin: readerPane.margin; columnTop: readerColumn.y
+                            // An open reply stands at the foot itself, with its own buttons.
+                            docks: !mail.replyOpen
+                            note: mail.readerNote; noteColor: mail.readerNote === mail.failureNote ? Theme.error : Theme.subtle
                             visible: mail.binMode && mail.members.length > 0 && backend.selectedId === mail.thread.id
                             Layout.fillWidth: true; Layout.bottomMargin: visible ? 8 : 0
-                            implicitHeight: visible ? binButtons.implicitHeight + 25 : 0
-                            Rectangle { width: parent.width; height: 1; color: Theme.inkAlpha(.07) }
-                            Flow {
-                                id: binButtons; y: 25; width: parent.width; spacing: 6
-                                ReaderAction {
-                                    objectName: mail.spamMode ? "notSpamButton" : "restoreButton"
-                                    text: mail.spamMode ? "Move to Inbox" : "Restore"; iconName: mail.spamMode ? "inbox" : "restore"; prominent: true
-                                    tip: mail.spamMode ? "Not spam · move to Inbox and trust this sender" : "Move back to Inbox"
-                                    enabled: mail.spamMode ? !backend.binBusy : !backend.mutationInFlight && mail.canMutate
-                                    onClicked: mail.spamMode ? backend.notSpam() : backend.fileConversation("restore")
-                                }
-                                ReaderAction {
-                                    id: purgeButton; objectName: "deleteForeverButton"
-                                    text: "Delete permanently"; iconName: "bin"; enabled: !backend.binBusy
-                                    foreground: Theme.error
-                                    background: Rectangle { radius: 5; color: purgeButton.hovered ? Theme.withAlpha(Theme.error, .08) : "transparent"; border.width: 1; border.color: purgeButton.visualFocus ? Theme.focusBorder : Theme.withAlpha(Theme.error, .4) }
-                                    onClicked: binConfirm.ask("delete")
-                                }
+                            ReaderAction {
+                                objectName: mail.spamMode ? "notSpamButton" : "restoreButton"
+                                text: mail.spamMode ? "Move to Inbox" : "Restore"; iconName: mail.spamMode ? "inbox" : "restore"; prominent: true
+                                tip: mail.spamMode ? "Not spam · move to Inbox and trust this sender" : "Move back to Inbox"
+                                enabled: mail.spamMode ? !backend.binBusy : !backend.mutationInFlight && mail.canMutate
+                                onClicked: mail.spamMode ? backend.notSpam() : backend.fileConversation("restore")
+                            }
+                            ReaderAction {
+                                id: purgeButton; objectName: "deleteForeverButton"
+                                text: "Delete permanently"; iconName: "bin"; enabled: !backend.binBusy
+                                foreground: Theme.error
+                                background: Rectangle { radius: 5; color: purgeButton.hovered ? Theme.withAlpha(Theme.error, .08) : "transparent"; border.width: 1; border.color: purgeButton.visualFocus ? Theme.focusBorder : Theme.withAlpha(Theme.error, .4) }
+                                onClicked: binConfirm.ask("delete")
                             }
                         }
                         // The reply's place at the end of the thread keeps its whole
@@ -3020,7 +3104,8 @@ Item {
         id: draftChipRow
         objectName: "draftChips"
         visible: mail.chipsVisible
-        anchors { right: parent.right; bottom: parent.bottom; rightMargin: 16; bottomMargin: 12 }
+        anchors { right: parent.right; bottom: parent.bottom; rightMargin: 16; bottomMargin: 12 + (readerActions.docked ? readerActions.cover : 0) }
+        Behavior on anchors.bottomMargin { NumberAnimation { duration: Theme.ms(140); easing.type: Theme.enterEasing } }
         spacing: 6; layoutDirection: Qt.RightToLeft
         width: Math.min(implicitWidth, Math.min(760, mail.width * 0.62))
         z: 20

@@ -1,10 +1,12 @@
 #pragma once
 #include "MailBackend.h"
+#include "SelfTestInput.h"
 #include <QJsonArray>
 #include <QPointer>
 #include <QProcess>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QElapsedTimer>
 #include <QTimer>
 #include <functional>
 
@@ -38,6 +40,7 @@ private:
     QString retainedAccountTabError(bool pressed) const;
     MailBackend &m_backend;
     QQuickWindow *m_window;
+    SettledItem m_settled;
     std::function<void(const QString &)> m_finished;
     QTimer m_timer;
     QPointer<QQuickItem> m_originalFocus;
@@ -64,6 +67,7 @@ private:
     bool m_obsoleteCanceled = false, m_obsoleteSent = false, m_finalReceived = false, m_finalOk = false;
     QProcess m_arrivalCli;
     QTimer m_arrivalCliTimeout;
+    QElapsedTimer m_sinceDelay;
     QString m_arrivalReportPath, m_arrivalAccount, m_arrivalThread, m_arrivalId;
     QJsonArray m_arrivalOriginalIds;
     QJsonObject m_arrivalDraft, m_arrivalReceipt, m_arrivalExpectedCounts;

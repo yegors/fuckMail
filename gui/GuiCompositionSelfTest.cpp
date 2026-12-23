@@ -625,7 +625,8 @@ void GuiCompositionSelfTest::step() {
         if (!type("replyComposer","New local text typed while the import receipt is delayed")) return;
         m_backend.setQuery("Weekly service availability"); m_stage=77; break;
     case 77:
-        if (m_backend.loading() || m_backend.query()!="Weekly service availability") return;
+        // The search starts a moment after the text is set; until then the old list still shows.
+        if (m_backend.m_searchTimer.isActive() || m_backend.loading() || m_backend.query()!="Weekly service availability") return;
         if (m_backend.conversations().size()!=1 || !m_backend.attachmentImportBusy()
             || m_backend.draft()["body"]!="New local text typed while the import receipt is delayed") {
             finish("Cached query did not progress independently or delayed import replaced new text."); return;

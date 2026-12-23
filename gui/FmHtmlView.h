@@ -117,6 +117,7 @@ protected:
     void itemChange(ItemChange change, const ItemChangeData &data) override;
     void releaseResources() override;
     void updatePolish() override;
+    void hoverEnterEvent(QHoverEvent *event) override;
     void hoverMoveEvent(QHoverEvent *event) override;
     void hoverLeaveEvent(QHoverEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;

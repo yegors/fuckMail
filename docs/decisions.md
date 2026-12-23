@@ -2778,3 +2778,81 @@ The founder tried D229's quote and found it broken. Unfolding "···" scrolled 
 - **Verification.** On macOS (arm64, debug build): the composition tests, clippy with warnings denied, `gui-mail-selection`, `gui-integration` and `gui-composer-input` (five runs in a row) pass, and a screenshot shows typed text staying in place above the unfolded text quote.
 
 Core110, Mail UI170, CLI70, Quality107.
+
+## D231 — Month scrolls by week; one button back to now (2026-12-22T18:08:52Z)
+
+The founder asked for the mouse wheel to scroll Calendar's Month view by a week, for a quick way back to today, this week and this month from each view, and for other improvements to Calendar's use.
+
+- **Change, scrolling.** Month moves a week per wheel notch, trackpad step or `↑`/`↓`. The title follows the month in the middle of the grid, and the first of each month carries its name so a grid over two months reads clearly.
+- **Change, back to now.** One button between the view switch and the date control, named Today, This week or This month for the view. It stays in place and keeps its width so nothing beside it moves, muted while the view shows now and accent once it doesn't.
+- **Change, smaller things.** A + on the hovered Month day, the wheel in the date picker, tooltips that name the day, week or month and its current key, and no slide when the shown dates don't change.
+- **Why this way.** Whole weeks rather than free pixel scrolling keep the rows aligned and let a notch redraw from the months already cached. One button rather than three: the view already says which of them applies. The arrow keys are fixed, not rebindable, because a new rebindable default could clash with a saved shortcut and make every later preference save fail.
+- **Considered and not done.** The wheel changing the day or week in Day and Week: it scrolls the hours there when the window is short, so it would do two things. Dragging events to move or resize them, and a list of a day's events in place under "+ N more".
+- **Verification.** On macOS (arm64, debug build): `gui-calendar-search` covers the scrolled range, its title month, event merging, reads and returns; `gui-calendar-controls` covers the wheel, arrow keys, button and + in the real QML. The `gui-integration` walkthrough passes with these changes on commit d00e265. The other GUI tests pass, `gui-attachments` and `gui-mail-gpu` on a rerun after failing while several suites ran at once. Not checked: a physical wheel or trackpad, Windows and Linux.
+
+Calendar49. No schema, fixture or protocol change.
+
+## D232 — Drag events to move or resize them (2026-12-22T18:36:51Z)
+
+The founder asked to go ahead with dragging, which D231 left out because it writes to Google and has to handle repeating events and guests.
+
+- **Change.** Events move by dragging in Day, Week and Month, and change length by their foot. The change shows at once and is sent after the six-second Undo time, through the hold that deletions and declines already use.
+- **Guests are never emailed silently.** The editor has no notification choice: every save emails guests. Pressing Save is deliberate and a drag can be a slip, so a drag asks first and says how many people will hear.
+- **Repeating events.** The drop asks for the scope, as the editor does. Moving to another day is for one occurrence only: the repeat rule names its days, and a series moved under it would start on a day the rule does not include.
+- **Why hold rather than save and reverse.** Reversing a saved move would email guests twice. Holding means Undo leaves no trace, and a second drag in that time is one change, not two.
+- **Considered and not done.** Dragging to dates not on screen, turning an all-day event into a timed one, changing a multi-day all-day event's length, and dragging a block's top. The editor does all of these.
+- **Found in passing.** Deleting or declining a repeating event could fail its last check when an event hidden from view overlapped it, because layout columns were compared. They no longer are.
+- **Verification.** On macOS (arm64, debug build), with synthetic data: `gui-calendar-controls` covers moving, resizing, cancelling, read-only and repeating events, guests, and click versus drag; `gui-calendar-undo` covers the held write, Undo, adjusting, series, clock changes and refused outcomes. The `gui-integration` walkthrough makes one real move through the engine; it passes. Not checked: a physical mouse or trackpad, a live Google account, Windows and Linux.
+
+Calendar50. No engine, schema, fixture or protocol change.
+
+## D233 — Delete any event on a writable calendar (2026-12-22T20:07:38Z)
+
+The founder could only delete events they had organized, and asked for any event to be removable and for the other Calendar flows to be checked.
+
+- **Found.** One rule gated every change: the organizer's copy, not locked, an ordinary event, a supported meeting. It exists to keep edits safe, but it also blocked deleting, and part of it blocked answering.
+- **Change.** Each action has its own rule. Deleting needs only a writable calendar. Google supports deleting your own copy of an invitation and events it made from Gmail; `locked` covers an event's fields only. If Google refuses a deletion, the event comes back and Activity says so.
+- **"This and following" stays with the organizer.** It works by shortening the series' rule, which is an edit of their event.
+- **Honest words.** Deleting an invitation removes only your copy, so the confirmation says so rather than suggesting guests will lose it.
+- **Also fixed.** Closing the editor dropped typed changes without asking; `Delete` did nothing on an open event; the editor's delete button read "Cancel" for repeating events; greyed buttons gave no reason; overlaps counted declined events.
+- **Considered and not done.** Editing other people's events when they allow guests to: Google's docs don't say which fields a guest's copy may change. Moving an event to another calendar, and duplicating one.
+- **Verification.** Synthetic data, macOS (arm64, debug build): engine tests for invited, locked, Gmail-made, other-meeting, repeating and lone events, and read-only calendars still refused; `gui-calendar-controls` for the card, keys, wording and editor. Not checked: a live Google account, Windows and Linux.
+
+Calendar51. Engine rules and one added row field; no schema, fixture or protocol version change.
+
+## D234 — The buttons under a thread always show (2026-12-22T20:07:38Z)
+
+The founder found the row of buttons under a long email out of reach without scrolling to its end.
+
+- **Change.** While the row's place is below the reader's view it stands at the reader's foot, over the thread, and settles into its place as the end scrolls into view. The place keeps its height, so nothing moves. This is how an open reply already behaves (D228). Spam and Trash's buttons do the same.
+- **Why not a fixed bar.** Under a short email the buttons belong with the text; a bar fixed to the window's foot would sit far from it and take room from every message.
+- **An open reply** has the foot to itself; the row returns when it closes.
+- **What moves with it.** A refused change shows its line with the docked buttons. Draft chips stand above them. Asking for a thread summary, which opens at the end, now scrolls to it.
+- **Walkthrough test.** It clicked Done within a double click of Delay, which share one spot. It now waits that long, as a person's second click would.
+- **Verification.** `gui-mail-selection` scrolls a long thread from top to end and checks the buttons are whole in view throughout; frames checked in Graphite, Paper and Terminal. Not checked: Windows and Linux.
+
+Mail UI171. No engine, schema, fixture or protocol change.
+
+## D235 — Reply all follows the newest message (2026-12-22T23:44:35Z)
+
+The founder answered someone and copied a third person in. The thread then offered Reply alone, which left that person out, while the message's own … menu offered Reply all.
+
+- **Found.** Opening a thread loads its unwritten reply, which answered the newest message from someone else. The Reply all button believed that reply, so people added in the founder's own later message didn't count. Reply also answered the earlier message, where Reply all and Forward answer the newest (D185). A reply already sent from the thread misled the button the same way.
+- **Change, engine.** The unwritten reply answers the message D185 names: the newest that isn't a forward you sent.
+- **Change, button.** A draft speaks only for the message it answers. For any other, the message's To and Cc decide, as in its … menu.
+- **Unchanged.** Reply still goes to the people on To, and Reply all adds Cc. A reply already saved keeps the message it answers.
+- **Verification.** On macOS: the engine test and the reader test each cover a thread whose last message is yours, with and without someone on Cc. Not checked: Windows, Linux and a live account.
+
+Core111, Mail UI172, Quality108. No schema, fixture or protocol change.
+
+## D236 — The native CI failures, by cause (2026-12-23T00:28:03Z)
+
+The platform jobs of the native workflow had been red on main since November, which hid real regressions. The founder asked for causes to be fixed, with no blanket retries, skipped or loosened checks, or longer limits. Timing failures were reproduced on macOS by pausing the test processes at random, as a busy runner does.
+
+- **Found, Ubuntu bootstrap.** The cached Python environment links to an interpreter patch version the runner image no longer has, and `python -m venv` cannot write through the dead link. Bootstrap now runs the environment's Python, and rebuilds the environment from nothing when it does not start.
+- **Found, unexpected engine peer.** A real race in the product. A killed engine leaves `engine.json`, and the next one listened before replacing it, so a client could check the old PID against the new process and refuse it for good. Engine, CLI and GUI are fixed (Platform29).
+- **Found, link hover.** A real fault: the first pointer event over a message is an enter, which the HTML view ignored, so a link took its pointer cursor only on the next move.
+- **Found, reply reveal.** A real fault: its limits of 250 ms and 3 s were counted in timer passes, and a pass takes a frame, so slow frames stretched them. They are now measured in time.
+- **Found, tests.** The walkthrough clicked while the launch splash still covered the window, or where an item was before its layout ran; it now waits for the splash and clicks only what a drawn frame shows at rest. It also raced a row that folds away after 190 ms, a search's 25 ms delay and a read still being saved. `gui-calendar-search` set sync state by hand while an earlier answer could still replace it. `gui-debug-console` timed a 200 ms slide by the clock; it still allows 300 ms, but no longer counts time the whole process was paused.
+- **Found, `rust-test-build`.** Every test binary repeated the shipped programs' link-time optimization. Release tests now use a `release-test` profile without it, at the same optimization level: with dependencies cached the build took 119 s instead of 332 s side by side. The 900 s limit is unchanged, and shipped programs are built as before.
+- **Not changed.** The advisories job is separate work.

@@ -7,6 +7,7 @@
 #include "ReplyDocument.h"
 #include "WindowPlacement.h"
 #include <QGuiApplication>
+#include <QStyleHints>
 #include <QFontInfo>
 #include <QFontDatabase>
 #include <QJsonArray>
@@ -1388,6 +1389,73 @@ class MailSelectionTest {
             find(window->contentItem(),"conversationList")->forceActiveFocus();
             settle(100);
         }
+        {
+            // The buttons under a long thread stand at the reader's foot while
+            // their place is out of view, and settle into it at the thread's end.
+            // FM_FOOTER_CAPTURE=<dir> keeps frames for visual checks.
+            auto *reader=find(window->contentItem(),"reader"), *actions=find(window->contentItem(),"conversationActionsRow"); require(reader && actions,"reader and its buttons");
+            auto settle=[&](int ms){layout.restart();while(layout.elapsed()<ms)QCoreApplication::processEvents(QEventLoop::AllEvents,5);};
+            const auto shots=qEnvironmentVariable("FM_FOOTER_CAPTURE");
+            auto shot=[&](const QString &name){ if(!shots.isEmpty()) require(QDir().mkpath(shots) && window->grabWindow().save(shots+"/"+name+".png"),"reader frame saved"); };
+            auto foot=[&]{return actions->mapToItem(reader,QPointF(0,actions->height())).y();};
+            const auto thread=h.backend.m_conversation;
+            const int windowHeight=window->height(); window->setHeight(640);
+            auto longer=thread; auto messages=longer["messages"].toList(); auto last=messages.last().toMap();
+            last["text"]=QString("A long message that runs well past the reader.\n").repeated(60); messages.last()=last; longer["messages"]=messages;
+            h.backend.m_conversation=longer; emit h.backend.conversationChanged(); settle(150);
+            const auto height=reader->property("contentHeight").toDouble(), bottom=height-reader->height();
+            require(bottom>400,"the thread runs well past the reader");
+            for (double y=0; y<=bottom+.5; y+=y<bottom-120 ? 37 : 3) {
+                reader->setProperty("contentY",qMin(y,bottom)); settle(4);
+                const bool docked=actions->property("docked").toBool();
+                if (foot()>reader->height()-11 || (docked && qAbs(foot()-(reader->height()-12))>=1)) qWarning()<<"buttons at contentY"<<y<<"end"<<foot()<<"of"<<reader->height()<<docked;
+                require(foot()<=reader->height()-11,"the buttons show wherever the thread is scrolled");
+                require(!docked || qAbs(foot()-(reader->height()-12))<1,"out of place they stand 12px above the reader's bottom");
+                require(qAbs(reader->property("contentHeight").toDouble()-height)<.5,"docking never changes the thread's length");
+            }
+            reader->setProperty("contentY",bottom); settle(20);
+            require(!actions->property("docked").toBool(),"at the end of the thread they rest in their place"); shot("thread-end");
+            reader->setProperty("contentY",0); settle(20); require(actions->property("docked").toBool(),"back at the top they stand at the foot");
+            for (const auto theme : {"graphite","paper","terminal"}) { QMetaObject::invokeMethod(window,"present",Q_ARG(QVariant,QString(theme)),Q_ARG(QVariant,QString("default"))); settle(60); shot(QString("docked-")+theme); }
+            QMetaObject::invokeMethod(window,"present",Q_ARG(QVariant,QString("graphite")),Q_ARG(QVariant,QString("default")));
+            if (auto *chips=find(window->contentItem(),"draftChips"); chips && chips->isVisible()) {
+                settle(200); require(chips->mapToScene(QPointF(0,chips->height())).y()<=actions->mapToScene(QPointF(0,13)).y()+1,"draft chips stand above the docked buttons");
+            }
+            // A refusal shows under the docked buttons, not only at the thread's end.
+            const auto key=qMakePair(h.backend.m_account,h.backend.m_selected);
+            h.backend.m_mailDelivery[key]={{"state","failed"}}; emit h.backend.mailDeliveryChanged(); settle(20);
+            auto *note=find(window->contentItem(),"conversationActionsRowNote");
+            require(note && note->isVisible() && note->property("text").toString().startsWith("Google did not accept this change")
+                && note->mapToItem(reader,QPointF(0,note->height())).y()<=reader->height()-11,"a refusal shows with the docked buttons"); shot("docked-refused");
+            h.backend.m_mailDelivery.remove(key); emit h.backend.mailDeliveryChanged(); settle(20);
+            require(!note->isVisible(),"the line goes with the refusal");
+            // They work there, and give way to an open reply.
+            click(window,find(window->contentItem(),"replyButton"),Qt::LeftButton);
+            auto *panel=find(window->contentItem(),"replyPanel"); await([&]{return mail->property("replyOpen").toBool() && (panel=find(window->contentItem(),"replyPanel"));},"a docked Reply opens the reply");
+            auto *reveal=window->findChild<QObject*>("replyReveal"); await([&]{return !reveal->property("running").toBool();},"the reply comes into view");
+            require(!actions->property("docked").toBool(),"an open reply has the reader's foot to itself"); shot("docked-reply-open");
+            // The row is then part of the thread, so the floating reply covers it as
+            // the two pass: hiding the row changes nothing where they meet.
+            // The list takes the focus so that no caret blinks between two frames.
+            find(window->contentItem(),"conversationList")->forceActiveFocus(); settle(20);
+            int met=0; bool crossed=false;
+            for (double y=0, end=reader->property("contentHeight").toDouble()-reader->height(); y<=end; y+=15) {
+                reader->setProperty("contentY",y); settle(8);
+                const auto row=actions->mapRectToScene(QRectF(0,0,actions->width(),actions->height())), over=panel->mapRectToScene(QRectF(0,0,panel->width(),panel->height()));
+                const auto shared=row.intersected(over).intersected(reader->mapRectToScene(QRectF(0,0,reader->width(),reader->height())));
+                if (shared.height()<4) continue;
+                ++met; const auto with=window->grabWindow();
+                if (!crossed && row.top()+40<over.top()) { crossed=true; shot("reply-over-buttons"); }
+                actions->setOpacity(0); const auto without=window->grabWindow(); actions->setOpacity(1);
+                const auto scale=with.devicePixelRatio(); const QRect area=QRectF(shared.topLeft()*scale,shared.size()*scale).toRect().adjusted(2,2,-2,-2);
+                require(with.copy(area)==without.copy(area),"the buttons never show through an open reply");
+            }
+            require(met>3 && crossed,"the reply passes over the buttons as the thread scrolls");
+            QMetaObject::invokeMethod(mail,"setReplyOpen",Q_ARG(QVariant,false)); reader->setProperty("contentY",0); settle(20);
+            require(actions->property("docked").toBool(),"closing it brings the buttons back");
+            h.backend.m_conversation=thread; emit h.backend.conversationChanged(); window->setHeight(windowHeight);
+            find(window->contentItem(),"conversationList")->forceActiveFocus(); settle(100);
+        }
         auto popup=[&]()->QObject* {for(auto object:window->findChildren<QObject *>("senderCard"))if(object->property("opened").toBool())return object;return nullptr;};
         auto move=[&](const QPointF &p) {QMouseEvent event(QEvent::MouseMove,p,window->mapToGlobal(p.toPoint()),Qt::NoButton,Qt::NoButton,Qt::NoModifier);QCoreApplication::sendEvent(window,&event);};
         require(!find(window->contentItem(),"participantAvatar_self"),"thread summary lists the other people, not the user");
@@ -1490,6 +1558,8 @@ class MailSelectionTest {
             require(params["task"]=="thread" && params["conversation_id"]=="a" && !params.contains("message_id"),"it asks for the whole conversation, not one message");
             auto *box=find(window->contentItem(),"threadSummary");
             await([&]{return box && box->isVisible();},"the thread summary box shows while it works");
+            auto *view=find(window->contentItem(),"reader");
+            await([&]{return box->mapToItem(view,QPointF(0,0)).y()<view->height()-20;},"the reader scrolls to a summary just asked for");
             QMetaObject::invokeMethod(box,"cancelRequested");
             await([&]{return h.methods.contains("assist_cancel");},"closing the work cancels the job");
             QMetaObject::invokeMethod(mail,"showThreadSummary",Q_ARG(QVariant,false));
@@ -2904,6 +2974,44 @@ public:
         press("contextReply"); created(5,"reply","a-forward","the forward's own Reply answers the forward");
         qInfo()<<"Thread actions skip a sent forward, and each message's menu answers that message.";
     }
+    // Reply all follows the message a reply would answer. A draft left from
+    // answering an earlier one says nothing about people added, or left out,
+    // in your own message since.
+    static void replyAllFollowsYourMessage() {
+        const auto people=[](const QString &label, const QStringList &emails){ QJsonArray list; for (const auto &email : emails) list.append(QJsonObject{{"name",email.section('@',0,0)},{"email",email}}); return QJsonObject{{"label",label},{"people",list}}; };
+        for (const bool added : {true,false}) {
+            Harness h;
+            h.laterMessages={QJsonObject{{"id","a-own"},{"unread",false},{"starred",false},{"sender_name","You"},{"sender_email","test@example.test"},{"subject","Re: Labeled message a"},
+                {"sent_at","2026-09-15T10:00:00Z"},{"text","I'll call after five."},{"source_available",true},{"source_version",QString(64,'b')},{"sent",true}}};
+            const auto cc=people("Cc",{"duncan@example.test"});
+            h.sourceMetadata["a-original"]=added ? QJsonArray{people("To",{"test@example.test"})} : QJsonArray{people("To",{"test@example.test"}),cc};
+            h.sourceMetadata["a-own"]=added ? QJsonArray{people("To",{"sender@example.test"}),cc} : QJsonArray{people("To",{"sender@example.test"})};
+            h.drafts["a"] = {{"account","personal"},{"draft_id","a"},{"conversation_id","a"},{"mode","reply"},{"source_message_id","a-original"},{"legacy_reply",true},{"reply_all_available",!added},
+                {"revision",0},{"discarded",false},{"body",""},{"subject","Re: Labeled message a"},{"to_recipients",QJsonArray{QJsonObject{{"email","sender@example.test"},{"name","Sender"}}}},
+                {"cc_recipients",QJsonArray{}},{"bcc_recipients",QJsonArray{}},{"attachment_ids",QJsonArray{}},{"attachments",QJsonArray{}}};
+            QTemporaryDir copy; copyModule(copy);
+            QQmlApplicationEngine qml; FmIconItem::registerType();
+            qml.addImportPath(copy.path()); qml.rootContext()->setContextProperty("backend",&h.backend);
+            qml.loadData("import QtQuick\nimport QtQuick.Controls\nimport SelectionTest 1.0\nApplicationWindow { visible:true; color:Theme.canvas; width:1280; height:800; property bool singleKeysAllowed:true; property bool searchPopupOpen:false; MailView { anchors.fill:parent } }",QUrl::fromLocalFile(copy.filePath("ReplyAll.qml")));
+            require(!qml.rootObjects().isEmpty(),"reply-all MailView loads");
+            auto *window=qobject_cast<QQuickWindow *>(qml.rootObjects().first());
+            await([&]{return window->isExposed();},"reply-all window exposed");
+            auto *mail=find(window->contentItem(),"mailWorkspace"); require(mail,"mail view");
+            const auto shown=[&](const QString &name){ auto *item=find(window->contentItem(),name); return item && item->isVisible(); };
+            h.backend.m_folder="inbox"; h.backend.loadConversations();
+            await([&]{return !h.backend.m_loading && h.backend.conversations().size()==3;},"Inbox loads");
+            h.backend.selectConversation("a");
+            await([&]{return h.backend.m_conversation.value("messages").toList().size()==2 && h.backend.m_draft.value("source_message_id")=="a-original";},"the thread and the reply to its first message load");
+            await([&]{return shown("replyButton") && shown("replyAllButton")==added && find(window->contentItem(),"replyAllButton")->property("prominent").toBool()
+                && find(window->contentItem(),"replyButton")->property("prominent").toBool()!=added;},added ? "someone on Cc of your last message puts Reply all first" : "with nobody else on your last message Reply stands alone");
+            require(mail->property("replyAllAvailable").toBool()==added,"the Reply all key follows the button");
+            if (!added) continue;
+            require(QMetaObject::invokeMethod(find(window->contentItem(),"replyAllButton"),"clicked"),"Reply all");
+            await([&]{return h.creations.size()==1 && !h.backend.m_resolvingDraft;},"Reply all starts a draft");
+            require(h.creations.last()["mode"]=="reply_all" && h.creations.last()["source_message_id"]=="a-own","Reply all answers your last message");
+        }
+        qInfo()<<"Reply all follows the people on your own last message.";
+    }
     // The reader's subject, a sender's name and address, and a summary select
     // with the mouse and copy with the copy key and the text menu.
     // OpenPGP in the list and the reader: an encrypted row reads "Encrypted
@@ -3066,6 +3174,43 @@ public:
         await([&]{ status=shown("attachmentStatus_key"); return status && status->property("text").toString().startsWith("Key imported") && !shown("pgpKeyPreviewImport"); },"Import anyway imports and closes");
         require(h.keyImports.size()==2 && !h.keyImports[1]["preview"].toBool() && h.keyImports[1]["public_only"].toBool() && h.keyImports[1]["replace"].toBool() && h.keyImports[1]["path"]==keyPath,"the import stores the previewed public key, replacing only as agreed");
         qInfo()<<"A key attached to mail shows its fingerprint and warnings before anything is imported.";
+    }
+    // The reader's Delay takes a click while opening the thread still saves
+    // its read, and the second click of a double click does not Done it.
+    static void delayDuringRead() {
+        Harness h;
+        h.rows={QVariant(QVariantMap{{"id","n1"},{"subject","Read n1"},{"sender_name","Sender"},{"sender_email","sender@example.test"},{"latest_at","2026-09-14T12:00:00Z"},
+            {"message_ids",QVariantList{"n1-original"}},{"revision",3},{"message_count",1},{"categories",QVariantList{}},
+            {"group","review"},{"kind","people"},{"unread",true},{"starred",false}})};
+        h.summary={{"filtered_group_counts",QJsonObject{{"review",1},{"held",0}}},{"done_months",QJsonArray{}}};
+        QTemporaryDir copy; copyModule(copy);
+        QQmlApplicationEngine qml; FmIconItem::registerType();
+        qml.addImportPath(copy.path()); qml.rootContext()->setContextProperty("backend",&h.backend);
+        qml.loadData("import QtQuick\nimport QtQuick.Controls\nimport SelectionTest 1.0\nApplicationWindow { visible:true; color:Theme.canvas; width:1280; height:800; property bool singleKeysAllowed:true; property bool searchPopupOpen:false; MailView { anchors.fill:parent } }",QUrl::fromLocalFile(copy.filePath("Delay.qml")));
+        require(!qml.rootObjects().isEmpty(),"delay MailView loads");
+        auto *window=qobject_cast<QQuickWindow *>(qml.rootObjects().first());
+        await([&]{return window->isExposed();},"delay window exposed");
+        const auto settle=[&](int ms){ QElapsedTimer t; t.start(); while(t.elapsed()<ms) QCoreApplication::processEvents(QEventLoop::AllEvents,5); };
+        h.backend.m_folder="inbox"; h.backend.m_selected.clear(); h.backend.loadConversations();
+        await([&]{return !h.backend.m_loading && h.backend.conversations().size()==1;},"unread Inbox loads");
+        h.backend.openConversation("n1");
+        auto read=h.take(); require(read.request["params"].toObject()["read"]==true,"opening unread mail reads it");
+        QQuickItem *delay=nullptr;
+        await([&]{ delay=find(window->contentItem(),"delayConversationButton"); return delay && delay->isVisible() && delay->width()>10; },"Delay shows under the thread");
+        settle(200);
+        require(h.backend.mutationInFlight() && delay->isEnabled(),"Delay stays clickable while the read saves");
+        const auto centre=delay->mapToScene({delay->width()/2,delay->height()/2}).toPoint();
+        QTest::mouseClick(window,Qt::LeftButton,{},centre); settle(30);
+        QTest::mouseClick(window,Qt::LeftButton,{},centre); settle(30);
+        require(h.writes.isEmpty(),"the click waits for the read");
+        h.finish(read);
+        auto star=h.take();
+        require(star.request["params"].toObject()["starred"]==true && !star.request["params"].toObject().contains("read"),"the click taken during the read Delays the thread");
+        h.finish(star);
+        await([&]{return !h.backend.m_mutatingConversation;},"Delay settles");
+        settle(QGuiApplication::styleHints()->mouseDoubleClickInterval()+100);
+        require(h.writes.isEmpty(),"the second click of the double click is dropped, not Done");
+        qInfo()<<"Delay takes a click while the read on open saves, once per double click.";
     }
     static void headerCopies() {
         Harness h;
@@ -3631,6 +3776,6 @@ public:
         require(boundary.of("2026-11-01T03:59:59Z")=="done:2026-10" && boundary.of("2026-11-01T04:00:00Z")=="done:today"
             && boundary.of("2026-11-02T04:59:59Z")=="done:today" && boundary.of("2026-11-02T05:00:00Z")=="done:week", "Today follows local midnight across the 25-hour daylight-saving day");
     }
-    static void run(){protectedMail();encryptedReply();keyFromMail();longThreadOpensAtUnread();reviewLeavesWhileOpen();readMovesWithoutLists();explicitActionsFold();motionControls();scopedRefreshes();readerMemorySharing();photoFillsCircle();forwardLayout();pagingKeepsLength();refreshedRowMoves();refreshedInboxCards();headerCopies();replyAfterDiscard();replySources();actionsDuringRead();mutations();danglingViewReference();undoActions();remoteMail();controls();reviewTransitions();monthToggles();monthFoldFrames();listGeometry();longBodyPaints();searchReader();oneLineRows();searchOpensMonths();doneGroups();engineDrop();accountControls();qInfo()<<"Inbox scope, immutable bulk targets, native navigation/layout and account backlog controls pass.";}
+    static void run(){protectedMail();encryptedReply();keyFromMail();longThreadOpensAtUnread();reviewLeavesWhileOpen();readMovesWithoutLists();explicitActionsFold();motionControls();scopedRefreshes();readerMemorySharing();photoFillsCircle();forwardLayout();pagingKeepsLength();refreshedRowMoves();refreshedInboxCards();headerCopies();replyAfterDiscard();replySources();replyAllFollowsYourMessage();actionsDuringRead();delayDuringRead();mutations();danglingViewReference();undoActions();remoteMail();controls();reviewTransitions();monthToggles();monthFoldFrames();listGeometry();longBodyPaints();searchReader();oneLineRows();searchOpensMonths();doneGroups();engineDrop();accountControls();qInfo()<<"Inbox scope, immutable bulk targets, native navigation/layout and account backlog controls pass.";}
 };
 int main(int argc,char **argv){QGuiApplication app(argc,argv);QQuickStyle::setStyle("Basic");for(const auto *font:{"Geist-Regular.ttf","Geist-Medium.ttf","Geist-SemiBold.ttf"}) require(QFontDatabase::addApplicationFont(QString(FM_GUI_SOURCE_DIR)+"/fonts/"+font)>=0,"bundled font loads");QGuiApplication::setFont(QFont("Geist",10));if(app.arguments().contains("--gpu")) { MailSelectionTest::photoFillsCircle(true); MailSelectionTest::folderSwitchSpeed(); MailSelectionTest::monthFoldFrames(); MailSelectionTest::listGeometry(); MailSelectionTest::longBodyPaints(); } else if(app.arguments().contains("--memory-check")) MailSelectionTest::memoryChecks(); else if(app.arguments().contains("--refresh-check")) MailSelectionTest::refreshChecks(); else MailSelectionTest::run();return 0;}

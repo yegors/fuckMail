@@ -660,3 +660,92 @@ fn recurring_projection_keeps_occurrence_rsvp_and_guests_after_master_response_a
         assert_eq!(row["can_resolve_occurrence"], false);
     }
 }
+#[test]
+fn an_invited_series_can_be_deleted_whole_or_by_occurrence_but_not_from_here_on() {
+    let (_dir, mut store, account) = seed();
+    store.preferences_save(&json!({"request_id":"display-zone","expected_revision":0,"preferences":{"calendar_display_time_zone":"UTC"}})).unwrap();
+    let (mut master, mut instance) = sources();
+    for source in [&mut master, &mut instance] {
+        source["organizer"] = json!({"email":"host@example.test"});
+        source["attendees"] = json!([{"email":CAL,"self":true,"responseStatus":"accepted"}]);
+    }
+    publish(
+        &mut store,
+        &account,
+        vec![master.clone(), instance.clone()],
+        CalendarSyncMode::Full,
+    );
+    let days = |store: &Store| {
+        store
+            .calendar_combined(&json!({"from":"2026-09-12","to":"2026-09-20"}))
+            .unwrap()["events"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    let rows = days(&store);
+    assert_eq!(rows.len(), 5);
+    for row in &rows {
+        assert_eq!(
+            row["recurring_scopes"],
+            json!({"edit":[],"delete":["occurrence","series"],"rsvp":["occurrence","series"]})
+        );
+        assert_eq!(row["organized"], false);
+        assert_eq!(row["can_resolve_occurrence"], false);
+    }
+    // Shortening the rule for "this and following" would change the host's series.
+    let p = proof(&store, &account, instance.clone());
+    assert_eq!(
+        store
+            .calendar_live_recurring_read_finish(p, "following", "delete")
+            .unwrap_err()
+            .code,
+        "unsupported_operation"
+    );
+    store
+        .calendar_live_prepare(&account, &request("following", "delete", "following"))
+        .unwrap();
+    let p = proof(&store, &account, instance.clone());
+    assert_eq!(
+        store
+            .calendar_live_stage_recurring(&account, "following", 0, p)
+            .unwrap_err()
+            .code,
+        "unsupported_operation"
+    );
+    let p = proof(&store, &account, instance.clone());
+    let read = store
+        .calendar_live_recurring_read_finish(p, "occurrence", "delete")
+        .unwrap();
+    assert_eq!(read["event"]["can_delete"], true);
+    assert_eq!(read["event"]["organized"], false);
+    store
+        .calendar_live_prepare(&account, &request("occurrence", "delete", "one"))
+        .unwrap();
+    let p = proof(&store, &account, instance);
+    store
+        .calendar_live_stage_recurring(&account, "one", 0, p)
+        .unwrap();
+    let lease = store.calendar_live_start(&account, "one", 1).unwrap();
+    assert_eq!(lease.dispatch["target"]["event"], "instance");
+    store
+        .calendar_live_record_outcome(&lease, CalendarWriteOutcome::Deleted)
+        .unwrap();
+    store.calendar_live_publish(&lease).unwrap();
+    assert_eq!(days(&store).len(), 4);
+    store
+        .calendar_live_prepare(&account, &request("series", "delete", "all"))
+        .unwrap();
+    let epoch = store.calendar_sync_scope(&account, CAL).unwrap()["permission_epoch"]
+        .as_i64()
+        .unwrap();
+    store
+        .calendar_live_stage(&account, "all", 0, 1, epoch, Some(master))
+        .unwrap();
+    let lease = store.calendar_live_start(&account, "all", 1).unwrap();
+    store
+        .calendar_live_record_outcome(&lease, CalendarWriteOutcome::Deleted)
+        .unwrap();
+    store.calendar_live_publish(&lease).unwrap();
+    assert!(days(&store).is_empty());
+}

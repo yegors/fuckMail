@@ -19,6 +19,12 @@
 #include <QTemporaryDir>
 #include <QtTest>
 #include <thread>
+#ifdef Q_OS_WIN
+#define NOMINMAX
+#include <windows.h>
+#else
+#include <ctime>
+#endif
 
 class DebugBackendFixture : public QObject {
     Q_OBJECT
@@ -38,6 +44,33 @@ signals:
 
 namespace {
 void settle() { QCoreApplication::processEvents(); QCoreApplication::processEvents(); }
+// Processor time this process has used, in milliseconds.
+qint64 workedMs() {
+#ifdef Q_OS_WIN
+    FILETIME created, exited, kernel, user;
+    GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user);
+    const auto ticks = [](const FILETIME &time) { return qint64(time.dwHighDateTime) << 32 | time.dwLowDateTime; };
+    return (ticks(kernel) + ticks(user)) / 10000;
+#else
+    return qint64(std::clock()) * 1000 / CLOCKS_PER_SEC;
+#endif
+}
+// How long `done` takes after `act`, up to a second. A busy machine can pause
+// the whole process for longer than an animation lasts, so a step counts for
+// at most 20 ms unless the process was working all that time.
+template<class Act, class Done> qint64 timeUntil(Act act, Done done) {
+    qint64 spent = 0;
+    const auto step = [&spent](auto run) {
+        const auto worked = workedMs(); QElapsedTimer wall; wall.start();
+        run();
+        spent += qMin(wall.elapsed(), qMax<qint64>(20, workedMs() - worked));
+    };
+    step(act);
+    // Checked every few milliseconds, so the time is the animation's, not a
+    // 50 ms polling step's.
+    while (!done() && spent < 1000) step([] { QTest::qWait(2); });
+    return spent;
+}
 void typeText(QWindow *window, const char *text) { for (auto c = text; *c; ++c) QTest::keyClick(window, *c); }
 QQuickItem *findItem(QQuickItem *root, const QString &name) {
     if (!root) return nullptr;
@@ -340,21 +373,18 @@ ApplicationWindow {
                 .arg(console->property("shown").toBool()).arg(console->property("reopening").toBool()).arg(console->property("y").toDouble())
                 .arg(focus ? focus->metaObject()->className() : "none").arg(focus ? focus->objectName() : QString()).arg(window->isActive());
         };
-        QElapsedTimer slide;
         // Slides down from above the window and fills it. The first open also builds
         // the panel, so the timing is checked on a warm open.
         QTest::keyClick(window, Qt::Key_QuoteLeft);
         QTRY_VERIFY_WITH_TIMEOUT(console->property("opened").toBool() && console->property("y").toDouble() == 0.0, 2000);
         QTest::keyClick(window, Qt::Key_QuoteLeft); QTRY_VERIFY_WITH_TIMEOUT(!console->property("visible").toBool(), 1000);
-        slide.start();
-        QTest::keyClick(window, Qt::Key_QuoteLeft);
-        QVERIFY(console->property("y").toDouble() < 0);
-        // Checked every few milliseconds, so the time is the slide's, not a
-        // 50 ms polling step's.
+        const auto toggle = [&] { QTest::keyClick(window, Qt::Key_QuoteLeft); };
         const auto slid = [&] { return console->property("opened").toBool() && console->property("y").toDouble() == 0.0; };
-        while (!slid() && slide.elapsed() < 1000) QTest::qWait(2);
+        double start = 0;
+        const auto opening = timeUntil([&] { toggle(); start = console->property("y").toDouble(); }, slid);
+        QVERIFY(start < 0);
         QVERIFY2(slid(), qPrintable(popupState()));
-        QVERIFY2(slide.elapsed() < 300, qPrintable(QString::number(slide.elapsed())));
+        QVERIFY2(opening < 300, qPrintable(QString::number(opening)));
         QCOMPARE(console->property("x").toDouble(), 0.0);
         QCOMPARE(console->property("width").toDouble(), 1280.0);
         QCOMPARE(console->property("height").toDouble(), 820.0);
@@ -383,11 +413,11 @@ ApplicationWindow {
         grep->forceActiveFocus(); grep->setProperty("text", ""); QMetaObject::invokeMethod(grep, "textEdited");
         QCOMPARE(log.grep(), QString());
         // ` in the console's own fields closes it; reopen.
-        slide.restart();
-        QTest::keyClick(window, Qt::Key_QuoteLeft); QTRY_VERIFY(!console->property("opened").toBool());
-        // Slides back up out of view, also under 300 ms.
-        QTRY_VERIFY_WITH_TIMEOUT(!console->property("visible").toBool(), 1000);
-        QVERIFY2(slide.elapsed() < 300, qPrintable(QString::number(slide.elapsed())));
+        // It slides back up out of view, also under 300 ms.
+        const auto hidden = [&] { return !console->property("visible").toBool(); };
+        const auto closing = timeUntil(toggle, hidden);
+        QVERIFY2(hidden() && !console->property("opened").toBool(), qPrintable(popupState()));
+        QVERIFY2(closing < 300, qPrintable(QString::number(closing)));
         QVERIFY(grep->property("text").toString().isEmpty());
         // ~ mid-slide follows what was asked for: open then close at once ends closed,
         // and ~ while it slides up brings it straight back down.

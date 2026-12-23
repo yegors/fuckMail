@@ -29,6 +29,7 @@ private:
     std::function<void(const QVariantMap &, const QString &)> m_finished;
     QTimer m_timer;
     QVariantMap m_result;
+    QVariantMap m_movedFrom;
     QString m_eventId, m_writeError;
     QString m_profile, m_engine, m_externalError;
     QString m_originalTimelineDate, m_timelineCalendarDate, m_timelineCalendarView, m_timelineWorkspace;

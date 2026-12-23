@@ -61,6 +61,7 @@ qt_add_executable(fuckmail-gui WIN32 MACOSX_BUNDLE
     HatchItem.h
     GuiSelfTest.cpp
     GuiSelfTest.h
+    SelfTestInput.h
     GuiCalendarSelfTest.cpp
     GuiCalendarSelfTest.h
     GuiCompositionSelfTest.cpp
@@ -91,7 +92,7 @@ qt_add_qml_module(fuckmail-gui
     QML_FILES HtmlMessageBody.qml MessageNotices.qml RemoteContentSettings.qml
     QML_FILES EncryptionSettings.qml PgpKeyDialog.qml PgpImportDialog.qml PgpBackupDialog.qml PgpKeyPreviewDialog.qml
     QML_FILES CalendarMailCount.qml
-    QML_FILES FmScrollBar.qml Main.qml KeyHints.qml StartupOverlay.qml ReminderPopup.qml AccountLifecycleDialogs.qml Theme.qml ShortcutRegistry.qml ShortcutSettings.qml ActionToast.qml FmButton.qml FmMenu.qml FmMenuItem.qml TextMenu.qml TextMenuHandler.qml FmDialog.qml FmDialogFooter.qml FmConfirmDialog.qml FmToolTip.qml FmIcon.qml FmTextField.qml FmDateField.qml FmSwitch.qml FmCheckBox.qml FmComboBox.qml MailView.qml SearchPopup.qml CalendarSearchPopup.qml FmSegmented.qml RecipientField.qml ReplyComposer.qml SenderCard.qml SenderAvatar.qml AttendeeList.qml MatchMarks.qml CalendarView.qml CalendarOccurrenceRead.qml EventDetails.qml EventEditor.qml CalendarOperations.qml CalendarEventList.qml SettingsView.qml GoogleConnectionDialog.qml LocalModelSettings.qml MailAssistance.qml MessageSource.qml SealedMessage.qml AccountBadge.qml MessageHeaderButton.qml AccountEditor.qml AttachmentTile.qml AttachmentViewer.qml SummaryCard.qml SummarizeAction.qml MessageAssistance.qml BlockedDomainsSettings.qml LinkCard.qml LabelSettings.qml TodayStrip.qml
+    QML_FILES FmScrollBar.qml Main.qml KeyHints.qml StartupOverlay.qml ReminderPopup.qml AccountLifecycleDialogs.qml Theme.qml ShortcutRegistry.qml ShortcutSettings.qml ActionToast.qml FmButton.qml FmMenu.qml FmMenuItem.qml TextMenu.qml TextMenuHandler.qml FmDialog.qml FmDialogFooter.qml FmConfirmDialog.qml FmToolTip.qml FmIcon.qml FmTextField.qml FmDateField.qml FmSwitch.qml FmCheckBox.qml FmComboBox.qml MailView.qml SearchPopup.qml CalendarSearchPopup.qml FmSegmented.qml RecipientField.qml ReplyComposer.qml SenderCard.qml SenderAvatar.qml AttendeeList.qml MatchMarks.qml CalendarView.qml CalendarOccurrenceRead.qml EventDetails.qml EventEditor.qml CalendarOperations.qml CalendarEventList.qml CalendarMoveDialog.qml SettingsView.qml GoogleConnectionDialog.qml LocalModelSettings.qml MailAssistance.qml MessageSource.qml SealedMessage.qml AccountBadge.qml MessageHeaderButton.qml AccountEditor.qml AttachmentTile.qml AttachmentViewer.qml SummaryCard.qml SummarizeAction.qml MessageAssistance.qml BlockedDomainsSettings.qml LinkCard.qml LabelSettings.qml TodayStrip.qml
     RESOURCES fonts/Geist-Regular.ttf fonts/Geist-Medium.ttf fonts/Geist-SemiBold.ttf fonts/GeistMono-Regular.ttf fonts/GeistMono-Medium.ttf fonts/LICENSE-Geist.txt app-icon/app-icon.png
 )
 target_link_libraries(fuckmail-gui PRIVATE fm-gui-icons fm-gui-keyring fm-gui-html-content fm-gui-spelling Qt6::Quick Qt6::QuickControls2 Qt6::Network Qt6::Widgets Qt6::Multimedia)
@@ -195,7 +196,7 @@ endif()
 if(BUILD_TESTING)
     add_executable(gui-calendar-controls-test CalendarControlsTest.cpp CalendarLayout.cpp CalendarLayout.h)
     set_target_properties(gui-calendar-controls-test PROPERTIES AUTOMOC ON)
-    target_link_libraries(gui-calendar-controls-test PRIVATE Qt6::Quick Qt6::QuickControls2)
+    target_link_libraries(gui-calendar-controls-test PRIVATE Qt6::Quick Qt6::QuickControls2 Qt6::Test)
     target_compile_definitions(gui-calendar-controls-test PRIVATE FM_GUI_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME gui-calendar-controls COMMAND gui-calendar-controls-test)
     set(FM_CONTROLS_TEST_ENV "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1")

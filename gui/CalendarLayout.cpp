@@ -131,3 +131,31 @@ QVariantList reflowCalendarPresentation(const QVariantList &events) {
     }
     return layoutSegments(timed, allDay);
 }
+
+QVariantMap shiftedCalendarTimes(const QVariantMap &event, int days, int startMinutes, int endMinutes, const QTimeZone &zone) {
+    const auto startText = event.value("start").toString(), endText = event.value("end").toString();
+    const auto zoneName = event.value("time_zone").toString();
+    if (event.value("all_day").toBool()) {
+        const auto start = QDate::fromString(startText, Qt::ISODate).addDays(days), end = QDate::fromString(endText, Qt::ISODate).addDays(days);
+        if (!start.isValid() || !end.isValid() || end <= start) return {};
+        return {{"start", start.toString(Qt::ISODate)}, {"end", end.toString(Qt::ISODate)}, {"all_day", true}, {"time_zone", zoneName.isEmpty() ? QString::fromUtf8(zone.id()) : zoneName}};
+    }
+    const auto start = QDateTime::fromString(startText, Qt::ISODate), end = QDateTime::fromString(endText, Qt::ISODate);
+    const QTimeZone own(zoneName.toUtf8());
+    if (!start.isValid() || !end.isValid() || !zone.isValid()) return {};
+    // Count on the clock face, then find that wall time in the zone.
+    const auto shifted = [&](const QDateTime &value, int minutes) {
+        const auto local = value.toTimeZone(zone);
+        const auto wall = QDateTime(local.date(), local.time(), QTimeZone::UTC).addDays(days).addSecs(qint64(minutes) * 60);
+        const QDateTime result(wall.date(), wall.time(), zone);
+        return result.isValid() && result.date() == wall.date() && result.time() == wall.time() ? result : QDateTime();
+    };
+    const bool startStays = days == 0 && startMinutes == 0, endStays = days == 0 && endMinutes == 0;
+    const auto newStart = startStays ? start : shifted(start, startMinutes);
+    if (!newStart.isValid()) return {};
+    const auto newEnd = endStays ? end : startMinutes == endMinutes ? newStart.addSecs(start.secsTo(end)) : shifted(end, endMinutes);
+    if (!newEnd.isValid() || newEnd <= newStart) return {};
+    const auto text = [&](const QDateTime &value) { return value.toTimeZone(own.isValid() ? own : zone).toString(Qt::ISODate); };
+    return {{"start", startStays ? startText : text(newStart)}, {"end", endStays ? endText : text(newEnd)}, {"all_day", false},
+        {"time_zone", own.isValid() ? zoneName : QString::fromUtf8(zone.id())}};
+}

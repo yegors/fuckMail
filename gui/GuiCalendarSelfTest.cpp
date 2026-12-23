@@ -216,7 +216,7 @@ void GuiCalendarSelfTest::finish(const QString &error) {
     m_timer.stop(); m_backend.setProperty("selfTestExpectedError", false); auto callback = std::move(m_finished); m_finished = {}; callback(m_result, error); deleteLater();
 }
 void GuiCalendarSelfTest::step() {
-    if (++m_ticks > 350) { finish(QString("Native calendar controls timed out at stage %1 (Calendar=%2, timeline=%3): %4")
+    if (++m_ticks > 450) { finish(QString("Native calendar controls timed out at stage %1 (Calendar=%2, timeline=%3): %4")
         .arg(m_stage).arg(m_backend.calendarDate(),m_backend.timelineDate(),m_backend.error())); return; }
     if (qEnvironmentVariableIsSet("FM_GUI_TEST_TRACE")) qInfo() << "Native calendar form stage" << m_stage;
     switch (m_stage) {
@@ -344,7 +344,30 @@ void GuiCalendarSelfTest::step() {
     }
     case 81:
         if (popup("eventFullView")) return;
-        m_backend.setCalendarView("week"); m_stage = 82; break;
+        m_backend.setCalendarView("week"); m_stage = 84; break;
+    case 84: {
+        // A dragged event shows at its new time at once and is written after the Undo time.
+        const auto event = occurrence();
+        if (!m_backend.calendarReady() || m_backend.calendarView() != "week" || event.isEmpty()) return;
+        m_movedFrom = event; m_written = false;
+        const auto refusal = m_backend.moveCalendarEvent(event, 0, 30, 30);
+        if (!refusal.isEmpty() || m_written || occurrence()["start_hour"].toDouble() != event["start_hour"].toDouble() + .5) {
+            finish("A moved event did not show at its new time before saving: " + refusal); return;
+        }
+        m_stage = 85; break;
+    }
+    case 85: {
+        if (!m_written) return;
+        if (!m_writeOk) { finish("The held move failed: " + m_writeError); return; }
+        const auto event = occurrence();
+        if (!m_backend.calendarReady() || event.isEmpty() || event["move_pending"].toBool() || event["etag"] == m_movedFrom["etag"]) return;
+        if (event["start_hour"].toDouble() != m_movedFrom["start_hour"].toDouble() + .5 || event["duration_minutes"] != m_movedFrom["duration_minutes"]) {
+            finish("The saved move has other times than the one shown."); return;
+        }
+        for (const auto field : {"title", "location", "description", "conference_url", "self_response", "all_day", "time_zone"})
+            if (event[field] != m_movedFrom[field]) { finish(QString("Moving an event changed its ") + field); return; }
+        m_stage = 82; break;
+    }
     case 82: {
         // Mail's Next row: from any view, Day view on the event's day with its card open.
         const auto calendar = item("calendarWorkspace"); const auto event = occurrence();

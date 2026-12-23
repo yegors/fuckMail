@@ -26,9 +26,11 @@ find_program(FM_CARGO cargo REQUIRED)
 
 set(FM_CARGO_PROFILE debug)
 set(FM_CARGO_PROFILE_ARGS)
+set(FM_CARGO_TEST_PROFILE_ARGS)
 if(CMAKE_BUILD_TYPE STREQUAL "Release")
     set(FM_CARGO_PROFILE release)
     set(FM_CARGO_PROFILE_ARGS --release)
+    set(FM_CARGO_TEST_PROFILE_ARGS --profile release-test)
 endif()
 set(FM_RUST_BIN_DIR "${CMAKE_SOURCE_DIR}/target/${FM_CARGO_PROFILE}")
 add_custom_target(fm-rust ALL
@@ -149,11 +151,11 @@ if(BUILD_TESTING)
     # Optimized test binaries require their own cold compilation (including dev
     # dependencies). Do not charge that build against the execution watchdog.
     add_test(NAME rust-test-build COMMAND "${FM_CARGO}" test --workspace --locked --no-run
-        ${FM_CARGO_PROFILE_ARGS} --target-dir "${CMAKE_SOURCE_DIR}/target")
+        ${FM_CARGO_TEST_PROFILE_ARGS} --target-dir "${CMAKE_SOURCE_DIR}/target")
     set_tests_properties(rust-test-build PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
         TIMEOUT 900 FIXTURES_SETUP rust_test_binaries RESOURCE_LOCK fm_cargo)
     add_test(NAME rust-workspace COMMAND "${FM_CARGO}" test --workspace --locked
-        ${FM_CARGO_PROFILE_ARGS} --target-dir "${CMAKE_SOURCE_DIR}/target")
+        ${FM_CARGO_TEST_PROFILE_ARGS} --target-dir "${CMAKE_SOURCE_DIR}/target")
     set_tests_properties(rust-workspace PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
         # The durable-profile suite exceeds ten minutes on hosted Windows runners.
         # Individual operation watchdogs and application latency targets remain.
@@ -177,7 +179,7 @@ if(BUILD_TESTING)
     # --workspace keeps rust-test-build's feature set; `-p fm-engine` builds
     # fm-ipc differently and recompiles the engine inside this timeout.
     add_test(NAME gui-startup-recovery COMMAND "${FM_CARGO}" test --workspace --test sessions
-        --locked ${FM_CARGO_PROFILE_ARGS} --target-dir "${CMAKE_SOURCE_DIR}/target"
+        --locked ${FM_CARGO_TEST_PROFILE_ARGS} --target-dir "${CMAKE_SOURCE_DIR}/target"
         gui_startup_recovers_after_writer_closes -- --ignored --exact --nocapture)
     set_tests_properties(gui-startup-recovery PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
         TIMEOUT 90 FIXTURES_REQUIRED rust_test_binaries RESOURCE_LOCK fm_cargo

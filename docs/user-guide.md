@@ -154,14 +154,20 @@ Secret keys stay on this computer, sealed with a key kept in your system keychai
 
 Press `V` to switch between Mail and Calendar.
 
-- **Views:** Day (`D`), Week (`W`), Month (`M`) and Agenda (`A`). `←` and `→` move, `T` returns to today.
+- **Views:** Day (`D`), Week (`W`), Month (`M`) and Agenda (`A`). `←` and `→` move by a day, week or month.
+- **Back to now:** the button beside the date reads **Today**, **This week** or **This month** to match the view, and turns the accent colour once you've moved away. `T` does the same.
+- **Scrolling Month:** the mouse wheel, a trackpad swipe, or `↑` and `↓` move Month a week at a time.
 - **All calendars** shows every account's calendars together; turn it off to see only the current account's. Calendars you can only see free/busy for show "Availability only".
 - **Show declined** shows events you declined, struck through.
 - Week headers and month cells show how much mail you received and sent that day. Click the count to jump to Mail.
 
-**Events.** Press `N`, or click or drag across empty time in the grid. The editor has the calendar, title, times, time zone, repeat rule, location, **Add Google Meet**, guests, notes, reminder, and Busy/Free. `Ctrl+Enter` saves.
+**Events.** Press `N`, click or drag across empty time in the grid, or point at a day in Month and click its **+**. The editor has the calendar, title, times, time zone, repeat rule, location, **Add Google Meet**, guests, notes, reminder, and Busy/Free. `Ctrl+Enter` saves. Closing it with something unsaved asks first.
 
-**Repeating events.** Repeat options are daily, weekdays, weekly, monthly or custom, ending never, on a date or after a count. When you edit or cancel a repeating event, choose **This occurrence**, **Entire series** or **This and following**. "This and following" resets later exceptions, gives a Meet call a new meeting, and Google may notify guests; the app asks first.
+**Repeating events.** Repeat options are daily, weekdays, weekly, monthly or custom, ending never, on a date or after a count. When you edit or delete a repeating event, choose **This occurrence**, **Entire series** or **This and following**. "This and following" resets later exceptions, gives a Meet call a new meeting, and Google may notify guests; the app asks first.
+
+**Moving events.** Drag an event to another time or day, or drag its foot to change its length; times snap to half hours. In Month, and in Week's all-day row, drag to another day. `Esc` puts it back. The change shows at once and goes to Google about six seconds later, so you can **Undo** it or drag again; closing the app before then drops it. If the event has guests, fuckMail asks first, because Google emails them. For a repeating event you choose this occurrence, this and following, or the entire series; to move a series to other days, edit its repeat rule.
+
+**Deleting.** Open an event and click **Delete**, or press the `Delete` key. You can delete any event on a calendar you can write to, including invitations and events Gmail added; deleting someone else's event removes only your copy. You can **Undo** for about six seconds.
 
 **RSVP.** Answer **Yes**, **Maybe** or **No** from the event, or from the invitation email in Mail. Your answer goes to Google, which may tell the organizer. Declining removes the event from your calendar, with Undo.
 
@@ -214,8 +220,10 @@ On macOS, `Ctrl` is `Cmd`. Most shortcuts can be changed in **Settings → Short
 | Calendar | |
 | --- | --- |
 | `D` / `W` / `M` / `A` | Day / week / month / agenda view |
+| `Delete` | Delete the open event, after asking |
 | `←` / `→` | Previous / next |
-| `T` | Today |
+| `↑` / `↓` | Previous / next week, in Month (fixed) |
+| `T` | Today, this week or this month |
 | `N` | New event |
 
 | Everywhere | |
