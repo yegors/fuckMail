@@ -4,4 +4,8 @@
 ignore = [
     { id = "RUSTSEC-2023-0071", reason = "rsa 0.9 (Marvin timing attack) comes in through pgp 0.21 for OpenPGP, and no rsa release fixes it. Decryption runs locally, not as a service an attacker can time. Revisit when rsa ships a fix." },
     { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5 (timing variability) comes in through pgp 0.21's curve crates; the fix is only in 0.7, which pgp 0.21 can't use. Revisit with a pgp release on crypto-bigint 0.7." },
+    { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained, with no known vulnerability and no newer release to move to. Calendar dates, the vendored rrule and oauth2 all use it. Revisit if a vulnerability is reported or those crates move to another date library." },
+    { id = "RUSTSEC-2026-0555", reason = "chrono-tz is unmaintained along with chrono, with no known vulnerability. Its time zone rules no longer update, so revisit when a zone people use changes its rules, or together with chrono." },
+    { id = "RUSTSEC-2026-0459", reason = "Bundled SQLite (stale memory read from a crafted database and -wal pair) comes in through rusqlite 0.32; the fix needs rusqlite 0.41, which needs Rust 1.89. The app opens only the store in its own private profile folder, never a database someone sends. Revisit with the move to Rust 1.89." },
+    { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4.1 (wrong results from its AVX-512 code) comes in through pgp 0.21; the fix needs pgp 0.23, which needs Rust 1.89. In 4.1 that code is compiled only by nightly Rust, and builds here use the pinned stable release. Revisit with the move to Rust 1.89." },
 ]
