@@ -14,7 +14,7 @@ use pgp::{
     crypto::{hash::HashAlgorithm, public_key::PublicKeyAlgorithm},
     packet::{self, KeyFlags, Signature, SignatureType, SubpacketData},
     ser::Serialize as _,
-    types::{EcdhPublicParams, KeyDetails, PublicParams, Tag},
+    types::{EcdhPublicParamsCurve, KeyDetails, PublicParams, Tag},
 };
 use serde::Serialize;
 
@@ -179,12 +179,10 @@ fn live(sig: &Signature, now: u64) -> bool {
     if made > now.saturating_add(CLOCK_SKEW) {
         return false;
     }
-    match sig
-        .signature_expiration_time()
-        .map(|d| u64::from(d.as_secs()))
-    {
-        Some(secs) if secs > 0 => now < made.saturating_add(secs),
-        _ => true,
+    // An expiration time of zero means never.
+    match sig.signature_expiration_time().and_then(|d| d.as_secs()) {
+        Some(secs) => now < made.saturating_add(u64::from(secs)),
+        None => true,
     }
 }
 
@@ -246,9 +244,8 @@ fn usage(sig: Option<&Signature>, algorithm: PublicKeyAlgorithm) -> Usage {
 
 fn expiry(sig: Option<&Signature>, created_at: u64) -> Option<u64> {
     sig.and_then(|sig| sig.key_expiration_time())
-        .map(|d| u64::from(d.as_secs()))
-        .filter(|secs| *secs > 0)
-        .map(|secs| created_at.saturating_add(secs))
+        .and_then(|d| d.as_secs())
+        .map(|secs| created_at.saturating_add(u64::from(secs)))
 }
 
 /// A readable algorithm name and whether its size is too small to use.
@@ -280,10 +277,10 @@ pub(crate) fn algorithm(params: &PublicParams) -> (String, bool) {
         PublicParams::Ed448(_) => ("Ed448".into(), false),
         PublicParams::X25519(_) => ("X25519".into(), false),
         PublicParams::X448(_) => ("X448".into(), false),
-        PublicParams::ECDH(EcdhPublicParams::Curve25519Legacy { .. }) => {
-            ("Curve25519".into(), false)
-        }
-        PublicParams::ECDH(ecdh) => (format!("ECDH {}", ecdh.curve().name()), false),
+        PublicParams::ECDH(ecdh) => match &ecdh.curve_params {
+            EcdhPublicParamsCurve::Curve25519Legacy { .. } => ("Curve25519".into(), false),
+            curve => (format!("ECDH {}", curve.curve().name()), false),
+        },
         PublicParams::ECDSA(ecdsa) => (format!("ECDSA {}", ecdsa.curve().name()), false),
         #[allow(unreachable_patterns)]
         _ => ("Unknown".into(), true),

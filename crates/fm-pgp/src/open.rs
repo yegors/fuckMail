@@ -520,20 +520,26 @@ fn message_signatures(
     message: &Message<'_>,
     cx: &Context<'_>,
     own: &[Fingerprint],
-) -> Vec<SignatureCheck> {
+) -> Result<Vec<SignatureCheck>> {
     let Message::Signed { reader, .. } = message else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
-    (0..reader.num_signatures())
+    let damaged = |e: std::io::Error| {
+        PgpError::new("invalid_message", format!("The message is damaged: {e}"))
+    };
+    (0..reader.num_signatures().map_err(damaged)?)
         .filter_map(|index| {
-            let sig = reader.signature(index)?;
-            Some(check(sig, cx, own, |key| {
+            let sig = match reader.signature(index) {
+                Ok(sig) => sig?,
+                Err(error) => return Some(Err(damaged(error))),
+            };
+            Some(Ok(check(sig, cx, own, |key| {
                 let key: &dyn VerifyingKey = match key {
                     KeyRef::Primary(key) => key,
                     KeyRef::Sub(key) => key,
                 };
                 message.verify_nested_explicit(index, key).is_ok()
-            }))
+            })))
         })
         .collect()
 }
@@ -643,7 +649,10 @@ fn read_pgp_message(
         Ok(plain) => plain,
         Err(error) => return failed(error.message),
     };
-    let signatures = message_signatures(&message, cx, &own);
+    let signatures = match message_signatures(&message, cx, &own) {
+        Ok(signatures) => signatures,
+        Err(error) => return failed(error.message),
+    };
     Unwrapped {
         decryption,
         signatures,

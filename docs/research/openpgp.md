@@ -16,6 +16,8 @@ The founder asked for PGP support: use existing keys, create new ones that can b
 
 Chosen: rpgp, in a new pure crate `fm-pgp` that adds the missing policy. `cargo info pgp` and the crate's own `Cargo.toml` were read on 2026-10-22. The workspace now links 330 crates (`scripts/third_party_notices.py`); every new one is MIT, Apache-2.0, BSD-3-Clause or the bzip2 license (the pure-Rust `libbz2-rs-sys`).
 
+**Update, 2026-12-23 ([D239](../decisions.md)).** The crate is now 0.23.1 on Rust 1.89. 0.23.0 was skipped: it can write a new RSA key with its primes in the wrong order, which GnuPG 2.5.19 and later refuse, or with leading zeros. GnuPG 2.4.8 imports, signs and decrypts with exported Curve25519 and RSA 4096 keys, and reads our signed and encrypted mail. A keyring sealed by the previous build opens in the new one, and the reverse.
+
 ## Policy fm-pgp adds
 
 - **Self-signatures.** A user ID, direct-key signature or subkey binding counts when it verifies with the primary key, was made no more than a day ahead of the clock, hasn't expired and uses an acceptable hash. The newest one wins; a newer certification revocation hides a user ID.

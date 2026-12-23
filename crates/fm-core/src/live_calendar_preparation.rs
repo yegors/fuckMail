@@ -7,6 +7,7 @@
 //! Because the prepared types have private fields and no deserializer, they
 //! can only come from these functions.
 use super::*;
+use base16ct::HexDisplay;
 use fm_google::transport::CancellationToken;
 use sha2::{Digest, Sha256};
 use std::io::Write;
@@ -204,7 +205,7 @@ pub fn prepare_calendar_catalog_chunk(
     for source in input.rows {
         check_cancel(cancel)?;
         // The staged receipt is the only proof these bytes came from the sealed page.
-        if format!("{:x}", Sha256::digest(source.raw.as_bytes())) != source.hash {
+        if format!("{:x}", HexDisplay(&Sha256::digest(source.raw.as_bytes()))) != source.hash {
             return Err(err(
                 "stale_page",
                 "Retained Calendar catalog source differs from its receipt",
@@ -346,7 +347,7 @@ pub fn prepare_calendar_page(
             manifest.update(b",");
         }
         manifest.update(raw.as_bytes());
-        let hash = format!("{:x}", Sha256::digest(raw.as_bytes()));
+        let hash = format!("{:x}", HexDisplay(&Sha256::digest(raw.as_bytes())));
         let id = source["id"]
             .as_str()
             .filter(|id| provider_id(id).is_ok())
@@ -376,7 +377,7 @@ pub fn prepare_calendar_page(
     Ok(PreparedCalendarPage {
         lease,
         page_id,
-        manifest: format!("{:x}", manifest.finalize()),
+        manifest: format!("{:x}", HexDisplay(&manifest.finalize())),
         input_cursor: page.input_cursor,
         items,
         next_page_token: page.next_page_token,

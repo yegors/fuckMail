@@ -132,9 +132,9 @@ pub async fn write_frame<W: AsyncWrite + Unpin>(writer: &mut W, value: &Value) -
 
 /// Returns 32 bytes from the OS random source as 64 lowercase hex characters.
 pub fn random_token() -> String {
-    use rand::RngCore;
+    use rand::{rand_core::UnwrapErr, rngs::SysRng, Rng};
     let mut bytes = [0u8; 32];
-    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    UnwrapErr(SysRng).fill_bytes(&mut bytes);
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -400,10 +400,11 @@ pub fn endpoint(profile: &Path) -> io::Result<String> {
         // `sun_path` holds about 104 bytes on macOS and 108 on Linux.
         if p.as_os_str().len() >= 100 {
             // A per-user private runtime directory also works for deep checkout paths.
+            use base16ct::HexDisplay;
             use sha2::{Digest, Sha256};
             let hash = format!(
                 "{:x}",
-                Sha256::digest(profile.as_os_str().as_encoded_bytes())
+                HexDisplay(&Sha256::digest(profile.as_os_str().as_encoded_bytes()))
             );
             // SAFETY: geteuid takes no arguments, cannot fail and has no side effects.
             let base =
@@ -420,10 +421,13 @@ pub fn endpoint(profile: &Path) -> io::Result<String> {
     {
         // Windows paths are case-insensitive, so one profile maps to one pipe
         // however its path is spelled.
+        use base16ct::HexDisplay;
         use sha2::{Digest, Sha256};
         let hash = format!(
             "{:x}",
-            Sha256::digest(profile.to_string_lossy().to_lowercase().as_bytes())
+            HexDisplay(&Sha256::digest(
+                profile.to_string_lossy().to_lowercase().as_bytes()
+            ))
         );
         Ok(format!(r"\\.\pipe\fuckmail-{}", &hash[..32]))
     }

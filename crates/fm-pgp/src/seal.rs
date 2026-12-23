@@ -11,7 +11,7 @@
 //! Imported certificates keep only what their primary key vouches for, so a
 //! key file can't fill the keyring with signatures and packets nothing here
 //! uses.
-use crate::{cert::issued_by, hex, PgpError, Result, MAX_KEY_BYTES};
+use crate::{cert::issued_by, hex, os_rng, PgpError, Result, MAX_KEY_BYTES};
 use aes_gcm::{
     aead::{Aead, KeyInit, Payload},
     Aes256Gcm, Nonce,
@@ -29,7 +29,7 @@ use pgp::{
         KeyDetails, KeyVersion, Password, S2kParams, SecretParams, StringToKey, Tag, Timestamp,
     },
 };
-use rand::RngCore;
+use rand::Rng;
 use zeroize::Zeroizing;
 
 /// Length of the key-encryption key, in bytes.
@@ -65,7 +65,7 @@ fn internal(error: pgp::errors::Error) -> PgpError {
 /// A fresh random key-encryption key.
 pub fn new_kek() -> Zeroizing<[u8; KEK_LEN]> {
     let mut kek = Zeroizing::new([0u8; KEK_LEN]);
-    rand::rngs::OsRng.fill_bytes(kek.as_mut());
+    os_rng().fill_bytes(kek.as_mut());
     kek
 }
 
@@ -215,12 +215,12 @@ pub fn seal(key: &SignedSecretKey, kek: &[u8; KEK_LEN]) -> Result<Vec<u8>> {
     let plain = Zeroizing::new(key.to_bytes().map_err(internal)?);
     let fingerprint = hex(key.fingerprint().as_bytes());
     let mut nonce = [0u8; NONCE_LEN];
-    rand::rngs::OsRng.fill_bytes(&mut nonce);
+    os_rng().fill_bytes(&mut nonce);
     let cipher =
         Aes256Gcm::new_from_slice(kek).map_err(|_| PgpError::new("internal", "Bad key length"))?;
     let sealed = cipher
         .encrypt(
-            Nonce::from_slice(&nonce),
+            &Nonce::from(nonce),
             Payload {
                 msg: &plain,
                 aad: &aad(&fingerprint),
@@ -248,11 +248,12 @@ pub fn unseal(blob: &[u8], fingerprint: &str, kek: &[u8; KEK_LEN]) -> Result<Sig
         return Err(locked());
     }
     let (nonce, sealed) = body.split_at(NONCE_LEN);
+    let nonce = Nonce::try_from(nonce).map_err(|_| locked())?;
     let cipher = Aes256Gcm::new_from_slice(kek).map_err(|_| locked())?;
     let plain = Zeroizing::new(
         cipher
             .decrypt(
-                Nonce::from_slice(nonce),
+                &nonce,
                 Payload {
                     msg: sealed,
                     aad: &aad(fingerprint),
@@ -283,16 +284,16 @@ pub fn export_public(cert: &SignedPublicKey) -> Result<String> {
 /// with the iterated and salted SHA-256 S2K at [`EXPORT_S2K_COUNT`], which
 /// every OpenPGP program reads; version 6 keys keep rpgp's Argon2 default.
 fn export_s2k(version: KeyVersion) -> S2kParams {
-    let mut rng = rand::rngs::OsRng;
+    let mut rng = os_rng();
     if version == KeyVersion::V6 {
-        return S2kParams::new_default(rng, version);
+        return S2kParams::new_default(&mut rng, version);
     }
     let sym_alg = SymmetricKeyAlgorithm::AES256;
     let mut iv = vec![0u8; sym_alg.block_size()];
     rng.fill_bytes(&mut iv);
     S2kParams::Cfb {
         sym_alg,
-        s2k: StringToKey::new_iterated(rng, HashAlgorithm::Sha256, EXPORT_S2K_COUNT),
+        s2k: StringToKey::new_iterated(&mut rng, HashAlgorithm::Sha256, EXPORT_S2K_COUNT),
         iv: iv.into(),
     }
 }
@@ -329,7 +330,7 @@ pub fn export_secret(key: &SignedSecretKey, passphrase: &str) -> Result<Zeroizin
 /// send it to correspondents, to mark the key as no longer in use. It is
 /// armored as a public key block, as GnuPG expects.
 pub fn export_revocation(key: &SignedSecretKey, now: u64) -> Result<String> {
-    let mut rng = rand::rngs::OsRng;
+    let mut rng = os_rng();
     let mut config =
         SignatureConfig::from_key(&mut rng, &key.primary_key, SignatureType::KeyRevocation)
             .map_err(internal)?;

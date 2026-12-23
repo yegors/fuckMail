@@ -18,6 +18,7 @@ mod reply_text;
 pub mod sender_check;
 pub mod unsubscribe;
 use ammonia::{Builder as HtmlCleaner, UrlRelative};
+use base16ct::HexDisplay;
 pub use incoming::{
     extract_incoming_text, extract_parsed_incoming_contribution, extract_parsed_incoming_text,
     html_source_text, IncomingError,
@@ -581,7 +582,7 @@ pub fn bare_id(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b".@!#$%&'*+-/=?^_`{|}~".contains(&byte))
 }
 fn checksum(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    format!("{:x}", HexDisplay(&Sha256::digest(bytes)))
 }
 fn escape_html(value: &str) -> String {
     value

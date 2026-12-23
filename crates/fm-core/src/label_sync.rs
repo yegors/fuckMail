@@ -1,5 +1,6 @@
 //! Explicit Google label-name merge and durable create admission.
 use crate::{err, id, Result, Store};
+use base16ct::HexDisplay;
 use fm_google::auth::ScopeSet;
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
@@ -107,7 +108,7 @@ impl Store {
             } else {
                 let suffix = format!(
                     "{:x}",
-                    Sha256::digest(format!("{request}\n{label}").as_bytes())
+                    HexDisplay(&Sha256::digest(format!("{request}\n{label}").as_bytes()))
                 );
                 let category = format!("google-{}", &suffix[..32]);
                 let result = self.label_edit(
@@ -129,7 +130,9 @@ impl Store {
             };
             let bind_request = format!(
                 "bind-{:x}",
-                Sha256::digest(format!("{request}\n{category}\n{label}").as_bytes())
+                HexDisplay(&Sha256::digest(
+                    format!("{request}\n{category}\n{label}").as_bytes()
+                ))
             );
             self.google_category_bind(account,&json!({"request_id":bind_request,"category_id":category,"provider_label_id":label,"expected_provider_label_id":null,"expected_catalog_revision":state["catalog_revision"]}))?;
             self.db.execute(

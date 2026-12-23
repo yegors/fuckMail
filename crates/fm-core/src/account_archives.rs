@@ -1,5 +1,6 @@
 //! Permanent local archive deletion, with shared blob cleanup before worker startup.
 use crate::{err, fields, id, string, Result, Store};
+use base16ct::HexDisplay;
 use rusqlite::{params, types::ValueRef, Connection, OptionalExtension};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -137,7 +138,7 @@ impl Store {
             .unwrap_or_else(|| account.into());
         let replacement = format!(
             "google-{:x}",
-            Sha256::digest(format!("{account}:{fingerprint}"))
+            HexDisplay(&Sha256::digest(format!("{account}:{fingerprint}")))
         );
         let transfers:i64=self.db.query_row("SELECT count(*) FROM draft_transfers WHERE (account=?1 OR target_account=?1) AND state NOT IN ('complete','blocked')",[account],|r|r.get(0))?;
         if transfers > 0 {

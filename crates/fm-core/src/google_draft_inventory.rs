@@ -1,6 +1,7 @@
 //! Google draft inventory. RAW and part preparation never hold Store. Each
 //! observed Gmail draft is mirrored as an editable local draft.
 use crate::{content::BlobStore, err, Result, Store};
+use base16ct::HexDisplay;
 use fm_google::transport::CancellationToken;
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -237,7 +238,7 @@ fn cancelled(cancel: &CancellationToken) -> Result<()> {
     }
 }
 fn hash(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    format!("{:x}", HexDisplay(&Sha256::digest(bytes)))
 }
 fn identifier(value: &str) -> Result<()> {
     crate::id(value).map(|_| ())

@@ -1,6 +1,7 @@
 //! Durable bridge from Google's replayable page plans to the one Core store.
 //! Only this adapter publishes staged messages and advances their checkpoint.
 use crate::{err, Result, Store};
+use base16ct::HexDisplay;
 use fm_google::sync::{Checkpoint, MessageContent, PagePlan, PageStore};
 use fm_google::{AccountId, GoogleError};
 use mail_parser::MimeHeaders;
@@ -219,7 +220,7 @@ fn bounded_header(value: &str, maximum: usize) -> std::result::Result<String, Go
 fn local_id(kind: &str, account: &str, remote: &str) -> String {
     format!(
         "gmail-{kind}-{:x}",
-        Sha256::digest(format!("{account}\0{remote}").as_bytes())
+        HexDisplay(&Sha256::digest(format!("{account}\0{remote}").as_bytes()))
     )
 }
 
@@ -261,9 +262,9 @@ impl PageStore for GooglePageStore<'_> {
         }
         // A retried commit after a lost reply must be recognisable as the
         // same page, so each commit is recorded by a fingerprint of its plan.
-        let fingerprint=format!("{:x}",Sha256::digest(serde_json::to_vec(&json!({"expected":plan.expected,"next":plan.next,
+        let fingerprint=format!("{:x}",HexDisplay(&Sha256::digest(serde_json::to_vec(&json!({"expected":plan.expected,"next":plan.next,
             "observed":plan.observed_message_ids,"fetch":plan.fetch_message_ids,"deleted":plan.explicitly_deleted_ids,
-            "inventory_finished":plan.inventory_finished,"caught_up":plan.caught_up})).map_err(storage_error)?));
+            "inventory_finished":plan.inventory_finished,"caught_up":plan.caught_up})).map_err(storage_error)?)));
         let previous:Option<String>=self.store.db.query_row("SELECT fingerprint FROM google_page_commits WHERE account=?1 AND generation=?2 AND expected_revision=?3",params![account,generation,revision],|r|r.get(0)).optional().map_err(storage_error)?;
         if let Some(previous) = previous {
             return if previous == fingerprint {
@@ -486,7 +487,7 @@ fn staged_attachments(
                 None => fm_mail::attached::fallback_name(part),
             },
             mime_type: fm_mail::attached::mime_type(part),
-            hash: format!("{:x}", Sha256::digest(bytes)),
+            hash: format!("{:x}", HexDisplay(&Sha256::digest(bytes))),
             size: bytes.len() as u64,
             index: Some(index),
         });
@@ -602,7 +603,7 @@ impl Store {
                 {
                     continue;
                 }
-                let blob = format!("{:x}", Sha256::digest(part.contents()));
+                let blob = format!("{:x}", HexDisplay(&Sha256::digest(part.contents())));
                 here += tx.execute("DELETE FROM attachments WHERE account=?1 AND message_id=?2 AND blob_hash=?3 AND NOT EXISTS(SELECT 1 FROM drafts d,json_each(d.attachments_json) j WHERE d.account=?1 AND j.value=attachments.id)",params![account,id,blob])?;
             }
             if here > 0 {
@@ -785,7 +786,7 @@ impl Store {
             )?;
             for part in parsed.attachments() {
                 if fm_pgp::is_protection_part(&parsed, part) {
-                    let blob = format!("{:x}", Sha256::digest(part.contents()));
+                    let blob = format!("{:x}", HexDisplay(&Sha256::digest(part.contents())));
                     tx.execute("DELETE FROM attachments WHERE account=?1 AND message_id=?2 AND blob_hash=?3 AND NOT EXISTS(SELECT 1 FROM drafts d,json_each(d.attachments_json) j WHERE d.account=?1 AND j.value=attachments.id)",params![account,id,blob])?;
                 }
             }

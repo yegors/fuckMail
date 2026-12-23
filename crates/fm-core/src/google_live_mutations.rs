@@ -338,16 +338,17 @@ pub(crate) fn enqueue_assisted_category(
             label: mapping.unwrap(),
             present: true,
         }];
+        use base16ct::HexDisplay;
         use sha2::{Digest, Sha256};
         let fingerprint = format!(
             "{:x}",
-            Sha256::digest(serde_json::to_vec(&json!([
+            HexDisplay(&Sha256::digest(serde_json::to_vec(&json!([
                 "assist_label_v1",
                 account,
                 message,
                 category,
                 revision
-            ]))?)
+            ]))?))
         );
         let receipt = json!({"kind":"assist_label","message_id":message,"category_id":category,"delivery":{"state":"pending","request_id":request}});
         db.execute("INSERT INTO operations(account,request_id,fingerprint,result_json) VALUES(?1,?2,?3,?4)",params![account,request,fingerprint,serde_json::to_string(&receipt)?])?;
@@ -397,15 +398,16 @@ pub(crate) fn enqueue_assisted_read(
     )?;
     if live {
         let request = format!("assist-read-{message}-{next}");
+        use base16ct::HexDisplay;
         use sha2::{Digest, Sha256};
         let fingerprint = format!(
             "{:x}",
-            Sha256::digest(serde_json::to_vec(&json!([
+            HexDisplay(&Sha256::digest(serde_json::to_vec(&json!([
                 "assist_read_v1",
                 account,
                 message,
                 next
-            ]))?)
+            ]))?))
         );
         let receipt = json!({"kind":"assist_read","message_id":message,"delivery":{"state":"pending","request_id":request}});
         db.execute("INSERT INTO operations(account,request_id,fingerprint,result_json) VALUES(?1,?2,?3,?4)",params![account,request,fingerprint,serde_json::to_string(&receipt)?])?;
@@ -477,15 +479,16 @@ pub(crate) fn enqueue_assisted_spam(
         params![account, message, next],
     )?;
     let request = format!("assist-spam-{message}-{next}");
+    use base16ct::HexDisplay;
     use sha2::{Digest, Sha256};
     let fingerprint = format!(
         "{:x}",
-        Sha256::digest(serde_json::to_vec(&json!([
+        HexDisplay(&Sha256::digest(serde_json::to_vec(&json!([
             "assist_spam_v1",
             account,
             message,
             next
-        ]))?)
+        ]))?))
     );
     let receipt = if live {
         json!({"kind":"assist_spam","message_id":message,"delivery":{"state":"pending","request_id":request}})
@@ -570,10 +573,11 @@ pub(crate) fn enqueue_bound_categories(db: &Transaction<'_>, account: &str) -> R
             label: label.clone(),
             present: *value,
         }];
+        use base16ct::HexDisplay;
         use sha2::{Digest, Sha256};
         let fingerprint = format!(
             "{:x}",
-            Sha256::digest(serde_json::to_vec(&json!([
+            HexDisplay(&Sha256::digest(serde_json::to_vec(&json!([
                 "linked_category_v1",
                 account,
                 message,
@@ -582,7 +586,7 @@ pub(crate) fn enqueue_bound_categories(db: &Transaction<'_>, account: &str) -> R
                 revision,
                 assisted,
                 label
-            ]))?)
+            ]))?))
         );
         let request = format!("label-link-{fingerprint}");
         let receipt = json!({"kind":"linked_category","message_id":message,"category_id":category,"assisted":assisted,"delivery":{"state":"pending","request_id":request}});

@@ -748,6 +748,9 @@ struct Claims {
     hd: Option<String>,
     at_hash: Option<String>,
 }
+/// The smallest RSA modulus accepted for an ID token: 2048 bits.
+const MIN_RSA_BYTES: usize = 256;
+
 fn verify_id_token(
     token: &str,
     jwks: &[u8],
@@ -780,6 +783,13 @@ fn verify_id_token(
         || key.alg.as_deref().is_some_and(|v| v != "RS256")
         || key.usage.as_deref().is_some_and(|v| v != "sig")
     {
+        return Err(GoogleError::PermissionDenied);
+    }
+    // The verifier itself takes keys down to 1024 bits.
+    let modulus = URL_SAFE_NO_PAD
+        .decode(&key.n)
+        .map_err(|_| GoogleError::PermissionDenied)?;
+    if modulus.iter().skip_while(|byte| **byte == 0).count() < MIN_RSA_BYTES {
         return Err(GoogleError::PermissionDenied);
     }
     let decoding = DecodingKey::from_rsa_components(&key.n, &key.e)

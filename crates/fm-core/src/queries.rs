@@ -10,6 +10,7 @@
 //! poll through `status`.
 use crate::*;
 mod ui_changes;
+use base16ct::HexDisplay;
 use rusqlite::params;
 use sha2::{Digest, Sha256};
 use std::{
@@ -233,7 +234,7 @@ struct Changes {
 pub(crate) struct MailChanges(Arc<Mutex<Changes>>, String);
 impl MailChanges {
     /// Installs the update hook on `db` and starts counting from zero.
-    pub(crate) fn install(db: &Connection) -> Self {
+    pub(crate) fn install(db: &mut Connection) -> Result<Self> {
         let changes = Arc::new(Mutex::new(Changes {
             observed: (db.total_changes(), 0, 0),
             ..Default::default()
@@ -302,7 +303,7 @@ impl MailChanges {
             {
                 c.search += 1;
             }
-        }));
+        }))?;
         // An opaque pagination identity, not an authorization token. The serial
         // distinguishes stores opened in the same process/timer tick; time and
         // process identity prevent reuse across normal writer restarts.
@@ -316,7 +317,7 @@ impl MailChanges {
                 .as_nanos(),
             SERIAL.fetch_add(1, Ordering::Relaxed)
         );
-        Self(changes, epoch)
+        Ok(Self(changes, epoch))
     }
     /// Calendar publications since open; reported as `calendar_generation`.
     pub(crate) fn calendar_generation(&self) -> u64 {
@@ -1009,7 +1010,10 @@ impl Store {
         cursor_scope.as_object_mut().unwrap().remove("offset");
         let fingerprint = format!(
             "{:x}",
-            Sha256::digest(serde_json::to_vec(&json!([account, cursor_scope]))?)
+            HexDisplay(&Sha256::digest(serde_json::to_vec(&json!([
+                account,
+                cursor_scope
+            ]))?))
         );
         if let Some(cursor) = p.get("cursor") {
             if p.get("offset").is_some() {
@@ -2638,7 +2642,8 @@ mod projection_tests {
                     ..
                 } => Authorization::Deny,
                 _ => Authorization::Allow,
-            }));
+            }))
+            .unwrap();
         let warm = store.conversations("windscribe", &params).unwrap();
         assert_eq!(warm["conversations"], first["conversations"]);
         // Row revisions belong to individual conversations, not to the outer
@@ -2666,7 +2671,8 @@ mod projection_tests {
             .is_err());
         store
             .db
-            .authorizer(None::<fn(AuthContext<'_>) -> Authorization>);
+            .authorizer(None::<fn(AuthContext<'_>) -> Authorization>)
+            .unwrap();
         let mut next = params.clone();
         next["cursor"] = warm["next_cursor"].clone();
         let next = store.conversations("windscribe", &next).unwrap();

@@ -212,7 +212,7 @@ fn collection_adapter_uses_one_identity_for_week_footer_and_cli() {
         "work",
         "primary",
         "America/Toronto",
-        &[series.source.clone()],
+        std::slice::from_ref(&series.source),
         day("2026-03-01"),
         day("2026-03-08"),
         Access::Reader,

@@ -9,6 +9,8 @@ Notable changes to fuckMail. There are no tagged releases yet; everything is unr
 - An attached email without a file name is listed by its subject.
 - `fm attachment ID --read` and `fm google attachment ID --read` print an attached email and the ids of the files in it.
 - A message with thousands of emails nested inside one another can no longer crash the engine or use gigabytes of memory.
+- Security updates to the libraries behind the mail database, OpenPGP, Google sign-in and HTML cleaning. Existing profiles and keys work as before.
+- Building now needs Rust 1.89; run `bootstrap` again to get it.
 
 ## 2026-12-22
 

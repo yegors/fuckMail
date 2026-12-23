@@ -16,6 +16,7 @@
 //! an inline picture) go under `<profile>/decrypted/`, which
 //! [`forget_decrypted`] empties.
 use crate::{err, fields, id, string, CoreError, Result, Store};
+use base16ct::HexDisplay;
 use fm_pgp::{KeyStatus, ParsedKey, KEK_LEN};
 use pgp::{
     composed::{Deserializable, SignedPublicKey, SignedSecretKey},
@@ -353,7 +354,7 @@ fn receipt_fingerprint(method: &str, p: &Value) -> Result<String> {
     if let Some(o) = p.as_object_mut() {
         o.remove("passphrase");
         if let Some(text) = o.get("text").and_then(Value::as_str) {
-            let hashed = format!("{:x}", Sha256::digest(text.as_bytes()));
+            let hashed = format!("{:x}", HexDisplay(&Sha256::digest(text.as_bytes())));
             o.insert("text".into(), json!(hashed));
         }
     }
@@ -1545,7 +1546,7 @@ fn attachment_entry(message: &str, index: usize, part: &mail_parser::MessagePart
     let id = format!(
         "pgp:{message}:{index}:{}:{:x}",
         bytes.len(),
-        Sha256::digest(bytes)
+        HexDisplay(&Sha256::digest(bytes))
     );
     crate::attached_message::listed(&id, part)
 }
@@ -1603,7 +1604,9 @@ pub(crate) fn decrypted_part(
         .ok_or_else(unavailable)?;
     let entry = attachment_entry(&part.message, part.index, attachment);
     let bytes = attachment.contents();
-    if bytes.len() as u64 != part.size || format!("{:x}", Sha256::digest(bytes)) != part.hash {
+    if bytes.len() as u64 != part.size
+        || format!("{:x}", HexDisplay(&Sha256::digest(bytes))) != part.hash
+    {
         return Err(err(
             "content_unavailable",
             "This attachment failed verification",

@@ -4,6 +4,7 @@
 //! with a caller-supplied runner; no IPC method reaches it. The local-model
 //! pipeline the app uses lives in `local_model` and `assist_backlog`.
 use crate::{err, id, Result, Store};
+use base16ct::HexDisplay;
 use fm_assist::{Boundary, CategoryResult, Mode, Policy, Runner, Source, SourceKind};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
@@ -492,7 +493,7 @@ fn mode_name(mode: Mode) -> &'static str {
     }
 }
 fn digest(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    format!("{:x}", HexDisplay(&Sha256::digest(bytes)))
 }
 fn assist_error(error: fm_assist::Error) -> crate::CoreError {
     let (code, message) = match error {

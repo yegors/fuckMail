@@ -7,6 +7,7 @@
 use crate::content::BlobStore;
 use crate::view_cache::{self, ViewCache};
 use crate::{err, fields, id, string, Result, Store};
+use base16ct::HexDisplay;
 use base64::Engine as _;
 use fm_google::transport::CancellationToken;
 use fm_mail::html_view::{self, HtmlView, ResourceKind};
@@ -151,7 +152,7 @@ fn parse_source(plan: &HtmlPlan, cancel: &CancellationToken) -> Result<Source> {
     if let Some(attached) = &plan.attached {
         let opened = attached.open()?;
         let bytes = zeroize::Zeroizing::new(opened.file.bytes);
-        if format!("{:x}", Sha256::digest(&bytes[..])) != plan.version {
+        if format!("{:x}", HexDisplay(&Sha256::digest(&bytes[..]))) != plan.version {
             return Err(err(
                 "stale_source",
                 "Message content changed. Reopen the message.",

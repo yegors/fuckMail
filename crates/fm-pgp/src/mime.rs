@@ -10,7 +10,7 @@
 //! base64).
 use crate::{
     cert::{encryption_keys, KeyRef, SecretRef},
-    PgpError, Result,
+    os_rng, PgpError, Result,
 };
 use pgp::{
     composed::{ArmorOptions, DetachedSignature, MessageBuilder, SignedPublicKey, SubpacketConfig},
@@ -18,7 +18,7 @@ use pgp::{
     packet::{Subpacket, SubpacketData},
     types::{KeyDetails, KeyVersion, Password, Timestamp},
 };
-use rand::RngCore;
+use rand::Rng;
 
 /// One recipient of an encrypted message.
 pub struct Recipient<'a> {
@@ -123,7 +123,7 @@ fn split(raw: &[u8], hp: &str) -> Result<(Vec<u8>, Vec<u8>)> {
 fn boundary(kind: &str, entity: &[u8]) -> String {
     loop {
         let mut bytes = [0u8; 12];
-        rand::rngs::OsRng.fill_bytes(&mut bytes);
+        os_rng().fill_bytes(&mut bytes);
         let candidate = format!("fm-{kind}-{}", crate::hex(&bytes).to_lowercase());
         if !entity
             .windows(candidate.len())
@@ -141,18 +141,18 @@ fn crlf(text: &str) -> String {
 /// Signs `raw` with `key` as `multipart/signed`, SHA-512 (`micalg=pgp-sha512`).
 pub fn sign_message(raw: &[u8], key: SecretRef<'_>) -> Result<Vec<u8>> {
     let (outer, entity) = split(raw, "clear")?;
-    let rng = rand::rngs::OsRng;
+    let mut rng = os_rng();
     let password = Password::empty();
     let signature = match key {
         SecretRef::Primary(key) => DetachedSignature::sign_binary_data(
-            rng,
+            &mut rng,
             key,
             &password,
             HashAlgorithm::Sha512,
             &entity[..],
         ),
         SecretRef::Sub(key) => DetachedSignature::sign_binary_data(
-            rng,
+            &mut rng,
             key,
             &password,
             HashAlgorithm::Sha512,
@@ -258,7 +258,7 @@ pub fn encrypt_message(
         ));
     }
     let (outer, entity) = split(raw, "cipher")?;
-    let mut rng = rand::rngs::OsRng;
+    let mut rng = os_rng();
     let algorithm = cipher(recipients, now);
     let b = boundary("encrypted", &entity);
     let mut builder = MessageBuilder::from_bytes("", entity).seipd_v1(&mut rng, algorithm);
@@ -299,7 +299,7 @@ pub fn encrypt_message(
     }
     let armored = crlf(
         &builder
-            .to_armored_string(rng, ArmorOptions::default())
+            .to_armored_string(&mut rng, ArmorOptions::default())
             .map_err(internal)?,
     );
     let mut out = outer;

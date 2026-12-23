@@ -1,5 +1,6 @@
 //! Account-local label editing. Historical receipts remain immutable.
 use crate::{err, fields, id, string, Result, Store};
+use base16ct::HexDisplay;
 use fm_assist::ollama::Settings;
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
@@ -95,7 +96,7 @@ impl Store {
         id(category)?;
         let fingerprint = format!(
             "{:x}",
-            Sha256::digest(serde_json::to_vec(&json!([method, p]))?)
+            HexDisplay(&Sha256::digest(serde_json::to_vec(&json!([method, p]))?))
         );
         let tx = self.db.unchecked_transaction()?;
         if let Some((prior, result)) = tx

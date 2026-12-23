@@ -15,6 +15,7 @@ use crate::{
     attachment_content::{self, SourcePart},
     err, id, Result, Store,
 };
+use base16ct::HexDisplay;
 use fm_mail::attached::AttachedFile;
 use rusqlite::OptionalExtension;
 use serde_json::{json, Value};
@@ -114,7 +115,9 @@ impl BlobStore {
         file.take(size + 1)
             .read_to_end(&mut bytes)
             .map_err(|_| unavailable())?;
-        if bytes.len() as u64 != size || format!("{:x}", Sha256::digest(&bytes)) != hash {
+        if bytes.len() as u64 != size
+            || format!("{:x}", HexDisplay(&Sha256::digest(&bytes))) != hash
+        {
             return Err(unavailable());
         }
         reject_non_regular(&fs::symlink_metadata(&path).map_err(|_| unavailable())?)?;
@@ -216,7 +219,7 @@ fn stage_blob(profile: &Path, bytes: &[u8]) -> Result<String> {
             "Retained content exceeds the size limit",
         ));
     }
-    let hash = format!("{:x}", Sha256::digest(bytes));
+    let hash = format!("{:x}", HexDisplay(&Sha256::digest(bytes)));
     let directory = blob_directory(profile, true)?;
     let destination = directory.join(&hash);
     match fs::symlink_metadata(&destination) {
@@ -370,7 +373,7 @@ fn export_from<'a>(
         digest.update(&buffer[..count]);
         file.write_all(&buffer[..count])?;
     }
-    if copied != size || format!("{:x}", digest.finalize()) != hash {
+    if copied != size || format!("{:x}", HexDisplay(&digest.finalize())) != hash {
         drop(file);
         let _ = fs::remove_file(&temporary);
         return Err(unavailable());
@@ -735,7 +738,7 @@ impl AttachmentPlan {
         let OpenedFile { file, decrypted } = self.open()?;
         let profile = self.profile()?.to_owned();
         let mut result = self.result;
-        let hash = format!("{:x}", Sha256::digest(&file.bytes));
+        let hash = format!("{:x}", HexDisplay(&Sha256::digest(&file.bytes)));
         result["name"] = json!(file.name);
         result["mime_type"] = json!(file.mime_type);
         result["size"] = json!(file.bytes.len());
@@ -898,7 +901,7 @@ fn verify_file(path: &Path, hash: &str, expected_size: u64) -> Result<()> {
         }
         digest.update(&buffer[..count]);
     }
-    if total != expected_size || format!("{:x}", digest.finalize()) != hash {
+    if total != expected_size || format!("{:x}", HexDisplay(&digest.finalize())) != hash {
         return Err(unavailable());
     }
     // Clients must remain inside the private profile permission boundary during
@@ -934,7 +937,7 @@ fn safe_export_name(original: &str) -> String {
         safe.push(character);
     }
     let safe = safe.trim();
-    let suffix = format!("{:x}", Sha256::digest(original.as_bytes()));
+    let suffix = format!("{:x}", HexDisplay(&Sha256::digest(original.as_bytes())));
     let mut name = format!(
         "attachment-{}-{}",
         if safe.is_empty() { "file" } else { safe },
@@ -1052,11 +1055,11 @@ mod tests {
 
     fn store(profile: &Path) -> Store {
         fs::create_dir_all(profile).unwrap();
-        let db = Connection::open_in_memory().unwrap();
+        let mut db = Connection::open_in_memory().unwrap();
         db.execute_batch(include_str!("fresh-schema.sql")).unwrap();
         db.execute_batch(crate::queries::STATE_LOG_SQL).unwrap();
         Store {
-            mail_changes: crate::queries::MailChanges::install(&db),
+            mail_changes: crate::queries::MailChanges::install(&mut db).unwrap(),
             db,
             profile: profile.to_owned(),
             _lock: File::create(profile.join("content-test.lock")).unwrap(),
@@ -1098,7 +1101,7 @@ mod tests {
         let hash = store.stage_blob(bytes).unwrap();
         assert!(store.blob_present(&hash));
         assert!(!store.blob_present("../store.sqlite3"));
-        assert_eq!(hash, format!("{:x}", Sha256::digest(bytes)));
+        assert_eq!(hash, format!("{:x}", HexDisplay(&Sha256::digest(bytes))));
         let path = store.verified_blob(&hash, bytes.len() as u64).unwrap();
         assert!(path.is_absolute());
         assert_eq!(fs::read(&path).unwrap(), bytes);

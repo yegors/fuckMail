@@ -4,6 +4,7 @@ use crate::{
     composition, content::BlobStore, err, fields, google_drafts, id, local_content, string, Result,
     Store,
 };
+use base16ct::HexDisplay;
 use fm_google::transport::CancellationToken;
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -926,14 +927,14 @@ pub fn prepare_google_send(
     let (created_at, nanos) = now()?;
     let digest = format!(
         "{:x}",
-        Sha256::digest(
+        HexDisplay(&Sha256::digest(
             format!(
                 "send\0{}\0{}\0{nanos}",
                 plan.scope.account,
                 request_id(&plan.request)?
             )
             .as_bytes()
-        )
+        ))
     );
     let message_id = format!("<send-{digest}@fuckmail.invalid>");
     let (request, identity) = composition::compose_prepared(

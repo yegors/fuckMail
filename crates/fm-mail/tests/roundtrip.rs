@@ -1,3 +1,4 @@
+use base16ct::HexDisplay;
 use fm_mail::*;
 use mail_parser::{MessageParser, MimeHeaders};
 use sha2::{Digest, Sha256};
@@ -44,7 +45,7 @@ fn staged(filename: &str, cid: Option<&str>, bytes: &[u8]) -> StagedAttachment {
             "application/octet-stream".into()
         },
         bytes: bytes.to_vec(),
-        sha256: format!("{:x}", Sha256::digest(bytes)),
+        sha256: format!("{:x}", HexDisplay(&Sha256::digest(bytes))),
         content_id: cid.map(str::to_owned),
     }
 }
@@ -102,7 +103,10 @@ fn recipient_free_plain_draft_keeps_exact_headers_and_text_without_an_envelope()
     let raw = std::str::from_utf8(&built.raw).unwrap();
     let top_headers = raw.split_once("\r\n\r\n").unwrap().0;
     assert!(top_headers.contains("\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed;"));
-    assert_eq!(built.sha256, format!("{:x}", Sha256::digest(&built.raw)));
+    assert_eq!(
+        built.sha256,
+        format!("{:x}", HexDisplay(&Sha256::digest(&built.raw)))
+    );
     assert_eq!(
         build_draft_mail(&request, &account, &[]).unwrap().raw,
         built.raw
@@ -586,7 +590,7 @@ fn shared_incoming_corpus_retains_sources_and_attachment_hashes() {
     for entry in manifest["messages"].as_array().unwrap() {
         let source = std::fs::read(root.join(entry["path"].as_str().unwrap())).unwrap();
         assert_eq!(
-            format!("{:x}", Sha256::digest(&source)),
+            format!("{:x}", HexDisplay(&Sha256::digest(&source))),
             entry["source_sha256"].as_str().unwrap()
         );
         assert_eq!(source.len() as u64, entry["source_size"].as_u64().unwrap());
@@ -606,7 +610,7 @@ fn shared_incoming_corpus_retains_sources_and_attachment_hashes() {
                 .find(|candidate| candidate["name"].as_str() == part.attachment_name())
                 .unwrap();
             assert_eq!(
-                format!("{:x}", Sha256::digest(part.contents())),
+                format!("{:x}", HexDisplay(&Sha256::digest(part.contents()))),
                 expected["sha256"].as_str().unwrap()
             );
         }

@@ -169,7 +169,10 @@ fn strict_frozen_mime_attachment_acceptance_and_newer_explicit_send_preserve_wor
         .is_empty());
     let lease = claim(&mut store, &scope, &prepared);
     let raw = load_google_send_upload(lease.take_upload(), &CancellationToken::new()).unwrap();
-    assert_eq!(format!("{:x}", Sha256::digest(&raw)), lease.upload_sha256());
+    assert_eq!(
+        format!("{:x}", HexDisplay(&Sha256::digest(&raw))),
+        lease.upload_sha256()
+    );
     let message = mail_parser::MessageParser::default().parse(&raw).unwrap();
     assert_eq!(
         message.message_id().unwrap(),
@@ -584,7 +587,7 @@ fn synced_target_uses_frozen_mime_and_remote_divergence_prevents_claim() {
     assert_eq!(ready["provider_draft_id"], "remote-draft");
     assert_ne!(
         ready["upload_sha256"],
-        format!("{:x}", Sha256::digest(&remote))
+        format!("{:x}", HexDisplay(&Sha256::digest(&remote)))
     );
     let before = store.google_draft_status(&scope.account, &id).unwrap();
     assert_eq!(

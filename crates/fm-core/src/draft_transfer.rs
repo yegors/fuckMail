@@ -1,6 +1,7 @@
 //! An account change creates destination ownership before retiring the source.
 //! Provider cleanup is journaled separately and waits for destination readback.
 use crate::{err, fields, id, local_content::RetainedDraft, mutations, string, Result, Store};
+use base16ct::HexDisplay;
 use fm_google::transport::CancellationToken;
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
@@ -300,9 +301,9 @@ impl Store {
         // destination draft.
         let target_id = format!(
             "draft-{:x}",
-            Sha256::digest(
+            HexDisplay(&Sha256::digest(
                 format!("transfer\0{}\0{}\0{request}", plan.account, plan.target).as_bytes()
-            )
+            ))
         );
         let mut routing: Value = serde_json::from_str(plan.raw["routing_json"].as_str().unwrap())?;
         routing["from"] = plan.target_stamp["email"].clone();
@@ -316,7 +317,9 @@ impl Store {
         for (index, file) in proof.files.into_iter().enumerate() {
             let id = format!(
                 "transfer-file-{:x}",
-                Sha256::digest(format!("{}\0{target_id}\0{index}", plan.target).as_bytes())
+                HexDisplay(&Sha256::digest(
+                    format!("{}\0{target_id}\0{index}", plan.target).as_bytes()
+                ))
             );
             tx.execute("INSERT INTO attachments(account,id,message_id,name,mime_type,size,state,blob_hash) VALUES(?1,?2,NULL,?3,?4,?5,'available',?6)",params![plan.target,id,file.filename,file.content_type,file.bytes.len() as i64,file.sha256])?;
             ids.push(id);
@@ -531,7 +534,9 @@ impl Store {
             let cleanup = cleanup.unwrap_or_else(|| {
                 format!(
                     "transfer-delete-{:x}",
-                    Sha256::digest(format!("{account}\0{request}\0{generation}").as_bytes())
+                    HexDisplay(&Sha256::digest(
+                        format!("{account}\0{request}\0{generation}").as_bytes()
+                    ))
                 )
             });
             let existing = match self.google_draft_delete_status(account, &cleanup) {

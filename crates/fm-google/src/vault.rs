@@ -1,6 +1,7 @@
 //! Native credentials only. No filesystem store, enumerator, or fallback backend.
 use crate::auth::{CredentialVault, StoredToken};
 use crate::{AccountId, GoogleError};
+use base16ct::HexDisplay;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::sync::Mutex;
@@ -141,7 +142,7 @@ impl NativeCredentialVault {
         Ok(Self {
             service: format!(
                 "fuckmail.google.v1.{:x}",
-                Sha256::digest(profile_namespace.as_bytes())
+                HexDisplay(&Sha256::digest(profile_namespace.as_bytes()))
             ),
             operations: Mutex::new(()),
         })
@@ -152,7 +153,7 @@ impl NativeCredentialVault {
         format!(
             "{}.{:x}",
             self.service,
-            Sha256::digest(account.as_str().as_bytes())
+            HexDisplay(&Sha256::digest(account.as_str().as_bytes()))
         )
     }
 
@@ -164,7 +165,10 @@ impl NativeCredentialVault {
         let builder = keyring::macos::default_credential_builder();
         #[cfg(target_os = "linux")]
         let builder = keyring::secret_service::default_credential_builder();
-        let user = format!("{:x}", Sha256::digest(account.as_str().as_bytes()));
+        let user = format!(
+            "{:x}",
+            HexDisplay(&Sha256::digest(account.as_str().as_bytes()))
+        );
         builder
             .build(None, &self.service, &user)
             .map(keyring::Entry::new_with_credential)
@@ -302,7 +306,7 @@ impl NativeSecret {
         Ok(Self {
             service: format!(
                 "fuckmail.{kind}.v1.{:x}",
-                Sha256::digest(profile_namespace.as_bytes())
+                HexDisplay(&Sha256::digest(profile_namespace.as_bytes()))
             ),
             user,
             operations: Mutex::new(()),

@@ -199,11 +199,11 @@ fn link_in(document: &Handle) -> Option<String> {
             break;
         }
         if let NodeData::Element { name, attrs, .. } = &node.data {
-            if name.local.as_ref().eq_ignore_ascii_case("a") {
+            if str::eq_ignore_ascii_case(&name.local, "a") {
                 let href = attrs
                     .borrow()
                     .iter()
-                    .find(|a| a.name.local.as_ref().eq_ignore_ascii_case("href"))
+                    .find(|a| str::eq_ignore_ascii_case(&a.name.local, "href"))
                     .map(|a| a.value.to_string());
                 if let Some(url) = href.as_deref().and_then(web_link) {
                     let text = text_of(&node, &mut nodes);
@@ -236,7 +236,7 @@ fn text_of(anchor: &Handle, nodes: &mut usize) -> String {
                 if let Some(alt) = attrs
                     .borrow()
                     .iter()
-                    .find(|a| a.name.local.as_ref().eq_ignore_ascii_case("alt"))
+                    .find(|a| str::eq_ignore_ascii_case(&a.name.local, "alt"))
                 {
                     out.push_str(&alt.value);
                 }

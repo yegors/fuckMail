@@ -1,5 +1,13 @@
 # Quality, performance and release acceptance
 
+## D239 — Rust 1.89 and library updates (Quality111)
+
+No schema, fixture, protocol or area contract change.
+
+- CI's advisories check passes with two ignores, `chrono` and `chrono-tz`, both unmaintained with no known vulnerability.
+- `fm-google` `identity_refuses_a_valid_signature_from_a_1024_bit_key`: the sign-in token check keeps its 2048-bit minimum, which the library no longer sets.
+- `fm-pgp` `gnupg_reads_our_exports` and `gnupg_reads_our_messages` need GnuPG and are run by hand (`cargo test -p fm-pgp -- --ignored`, from a checkout with a short path) when `pgp` changes.
+
 ## D238 — attached emails (Quality110)
 
 Core112, Mail UI173, CLI71 and Gmail49; no schema, fixture or protocol change.

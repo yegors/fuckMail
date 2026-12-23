@@ -27,6 +27,7 @@
 //! verified again before it can publish.
 pub use crate::content::BlobStore;
 use crate::{err, Result, Store};
+use base16ct::HexDisplay;
 use fm_google::sync::{Checkpoint, PagePlan, Phase};
 use fm_google::AccountId;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -239,7 +240,7 @@ fn number(value: &str) -> Result<u64> {
     })
 }
 fn hash(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    format!("{:x}", HexDisplay(&Sha256::digest(bytes)))
 }
 /// Returns the account's `(mail_generation, connection_generation)` once it is
 /// active, connected and granted Gmail read access.

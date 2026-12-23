@@ -8,6 +8,7 @@
 use crate::content::AttachmentPlan;
 use crate::message_source::{address_rows, bounded_at, fit_reply};
 use crate::{err, CoreError, Result, Store};
+use base16ct::HexDisplay;
 use fm_google::transport::CancellationToken;
 use fm_mail::attached::{self, AttachedError};
 use mail_parser::{Message, MessagePart};
@@ -107,7 +108,7 @@ pub fn describe(
         "id": id,
         "name": name,
         "size": bytes.len(),
-        "source_version": format!("{:x}", Sha256::digest(bytes)),
+        "source_version": format!("{:x}", HexDisplay(&Sha256::digest(bytes))),
         "subject": header(parsed.subject(), 4096),
         "sender_name": header(sender.and_then(|s| s.name()), 320),
         "sender_email": header(sender.and_then(|s| s.address()), 320),
