@@ -1,6 +1,7 @@
 //! Revision-bound local composition preparation. Plans and proofs are opaque:
 //! only this module can admit verified content to the single SQLite writer.
 use crate::{capture, composition, content, err, id, mutations, string, Result, Store};
+use base16ct::HexDisplay;
 use fm_google::transport::CancellationToken;
 use fm_mail::StagedAttachment;
 use rusqlite::{params, OptionalExtension};
@@ -709,9 +710,9 @@ fn prepare_after_import_metadata(
             source: None,
             id: format!(
                 "local-attachment-{:x}",
-                Sha256::digest(
+                HexDisplay(&Sha256::digest(
                     format!("{}\0{}", plan.account, string(&plan.params, "request_id")?).as_bytes()
-                )
+                ))
             ),
             mime_type: fm_mail::attachment_mime(&name).into(),
             name,

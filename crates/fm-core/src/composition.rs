@@ -1,5 +1,6 @@
 //! Account-scoped durable human composition, sharing legacy replies and capture.
 use crate::{err, fields, id, string, Result, Store};
+use base16ct::HexDisplay;
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -207,7 +208,7 @@ fn inline_parts(
             account_id: account.into(),
             filename,
             content_type,
-            sha256: format!("{:x}", Sha256::digest(&bytes)),
+            sha256: format!("{:x}", HexDisplay(&Sha256::digest(&bytes))),
             bytes,
             content_id: Some(id.into()),
         });
@@ -1047,7 +1048,9 @@ impl Store {
         std::fs::File::open(path)?
             .take(size + 1)
             .read_to_end(&mut bytes)?;
-        if bytes.len() as u64 != size || format!("{:x}", Sha256::digest(&bytes)) != hash {
+        if bytes.len() as u64 != size
+            || format!("{:x}", HexDisplay(&Sha256::digest(&bytes))) != hash
+        {
             return Err(err(
                 "content_unavailable",
                 "Original composition source changed",
@@ -1120,7 +1123,9 @@ impl Store {
         };
         let draft_id = format!(
             "draft-{:x}",
-            Sha256::digest(format!("{account}\0{}", string(p, "request_id")?).as_bytes())
+            HexDisplay(&Sha256::digest(
+                format!("{account}\0{}", string(p, "request_id")?).as_bytes()
+            ))
         );
         let mut routing = routing;
         self.pgp_defaults(account, mid, mode, &mut routing)?;

@@ -120,7 +120,7 @@ fn signed_identity_checks_signature_claims_nonce_and_expected_subject() {
     let hmac = encode(
         &Header::new(Algorithm::HS256),
         &original,
-        &EncodingKey::from_secret(b"synthetic-only"),
+        &EncodingKey::from_secret(b"synthetic-only").unwrap(),
     )
     .unwrap();
     assert!(verify_id_token(
@@ -145,6 +145,41 @@ fn signed_identity_checks_signature_claims_nonce_and_expected_subject() {
         NOW
     )
     .is_err());
+}
+
+#[test]
+fn identity_refuses_a_valid_signature_from_a_1024_bit_key() {
+    let nonce = CsrfToken::new("nonce".into());
+    let mut header = Header::new(Algorithm::RS256);
+    header.kid = Some("synthetic-rsa-v1".into());
+    let key = EncodingKey::from_rsa_der(include_bytes!(
+        "../../tests/fixtures/auth-v1/synthetic-rsa-1024-private.der"
+    ));
+    let token = encode(&header, &claims(nonce.secret()), &key).unwrap();
+    let modulus = "_KT-VaTixtxXwLZpleSKrxcX2DCQ3SwcoCDszP6NBh6rIthandJ0uy-hCq20GULI3NmDCe-nCR62AuhfuHHyodtc1mpXQkk-cEYuDwstZXGx5MDk67MC8zqjbnaK4d7iIvctIZcVGHsJOW7IGjsK6oDVxUMGlwvgq6juLkmhGjc";
+    // The library accepts the signature, so only the size check refuses it.
+    let mut validation = Validation::new(Algorithm::RS256);
+    validation.set_audience(&[CLIENT]);
+    validation.validate_exp = false;
+    let decoding = DecodingKey::from_rsa_components(modulus, "AQAB").unwrap();
+    decode::<Value>(&token, &decoding, &validation).unwrap();
+    // Leading zeros don't make it longer.
+    let padded =
+        URL_SAFE_NO_PAD.encode([vec![0; 128], URL_SAFE_NO_PAD.decode(modulus).unwrap()].concat());
+    for modulus in [modulus, &padded] {
+        let mut jwks: Value = serde_json::from_slice(JWKS).unwrap();
+        jwks["keys"][0]["n"] = json!(modulus);
+        assert!(verify_id_token(
+            &token,
+            &serde_json::to_vec(&jwks).unwrap(),
+            CLIENT,
+            Some(&nonce),
+            None,
+            "fixture-access",
+            NOW
+        )
+        .is_err());
+    }
 }
 
 #[test]

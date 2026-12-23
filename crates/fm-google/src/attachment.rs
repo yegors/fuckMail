@@ -1,5 +1,6 @@
 //! Decoding and length-checking attachment bodies downloaded from Gmail.
 use crate::GoogleError;
+use base16ct::HexDisplay;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -37,7 +38,7 @@ pub fn decode_attachment(
     if bytes.len() as u64 != expected_size {
         return Err(GoogleError::InvalidResponse("incomplete attachment"));
     }
-    let sha256 = format!("{:x}", Sha256::digest(&bytes));
+    let sha256 = format!("{:x}", HexDisplay(&Sha256::digest(&bytes)));
     Ok(VerifiedAttachment { bytes, sha256 })
 }
 

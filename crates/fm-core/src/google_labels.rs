@@ -1,6 +1,7 @@
 //! Cached Google labels, explicit local category bindings and the bounded
 //! projection of linked labels onto stored mail. No provider writes.
 use crate::{err, fields, id, string, Result, Store};
+use base16ct::HexDisplay;
 use fm_google::gmail_api::GmailLabels;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
@@ -93,7 +94,7 @@ pub fn prepare_google_labels(value: GmailLabels) -> Result<PreparedGoogleLabels>
     }
     Ok(PreparedGoogleLabels {
         labels,
-        fingerprint: format!("{:x}", digest.finalize()),
+        fingerprint: format!("{:x}", HexDisplay(&digest.finalize())),
     })
 }
 impl PreparedGoogleLabels {
@@ -319,7 +320,10 @@ impl Store {
         let request = string(p, "request_id")?;
         let fingerprint = format!(
             "{:x}",
-            Sha256::digest(serde_json::to_vec(&json!(["google_category_bind", p]))?)
+            HexDisplay(&Sha256::digest(serde_json::to_vec(&json!([
+                "google_category_bind",
+                p
+            ]))?))
         );
         let tx = self.db.unchecked_transaction()?;
         let prior: Option<(String, String)> = tx

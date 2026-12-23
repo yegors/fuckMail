@@ -1,6 +1,7 @@
 //! Completed Google-shaped batches commit into Core's existing calendar cache.
 //! Fake write acknowledgements use the same source, ACL and durable intent journal.
 use crate::{err, Result, Store};
+use base16ct::HexDisplay;
 use fm_calendar::{Access, CompletedBatch, Event, GoogleWrite, ResponseStatus, SyncScope};
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
@@ -487,5 +488,8 @@ pub(crate) fn calendar_error(error: fm_calendar::CalendarError) -> crate::CoreEr
     err(error.code, &error.message)
 }
 pub(crate) fn fingerprint(value: &Value) -> Result<String> {
-    Ok(format!("{:x}", Sha256::digest(serde_json::to_vec(value)?)))
+    Ok(format!(
+        "{:x}",
+        HexDisplay(&Sha256::digest(serde_json::to_vec(value)?))
+    ))
 }

@@ -1,4 +1,5 @@
 //! Compare decoded authored content, not transport-added headers or MIME encoding.
+use base16ct::HexDisplay;
 use mail_parser::{Address, MessageParser, MimeHeaders, PartType};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -50,7 +51,7 @@ fn normalized(bytes: &[u8]) -> Option<Value> {
                 json!(text.replace("\r\n", "\n").trim_end_matches('\n'))
             }
             PartType::Binary(data) | PartType::InlineBinary(data) => {
-                json!(format!("{:x}", Sha256::digest(data)))
+                json!(format!("{:x}", HexDisplay(&Sha256::digest(data))))
             }
             PartType::Multipart(children) => json!(children),
             PartType::Message(_) => return None,

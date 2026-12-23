@@ -11,6 +11,7 @@
 //! or stops ([`crate::pgp::forget_decrypted`]).
 use crate::content::{create_stage, private_directory, sync_directory};
 use crate::{err, Result};
+use base16ct::HexDisplay;
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::Write;
@@ -44,12 +45,12 @@ pub fn key(parts: &[&str]) -> String {
         digest.update(part.as_bytes());
         digest.update([0]);
     }
-    format!("{:x}", digest.finalize())
+    format!("{:x}", HexDisplay(&digest.finalize()))
 }
 
 /// Lowercase hex SHA-256 of `text`, which is how Gravatar names a photo.
 pub fn sha256_hex(text: &str) -> String {
-    format!("{:x}", Sha256::digest(text.as_bytes()))
+    format!("{:x}", HexDisplay(&Sha256::digest(text.as_bytes())))
 }
 
 impl ViewCache {

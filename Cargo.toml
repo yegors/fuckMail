@@ -6,7 +6,7 @@ resolver = "2"
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.88"
+rust-version = "1.89"
 license = "MIT"
 publish = false
 
@@ -30,7 +30,10 @@ codegen-units = 16
 
 # RSA key generation is unusably slow unoptimized; keep it fast in dev builds
 # and tests.
-[profile.dev.package.num-bigint-dig]
+[profile.dev.package.crypto-bigint]
+opt-level = 3
+
+[profile.dev.package.crypto-primes]
 opt-level = 3
 
 [profile.dev.package.rsa]

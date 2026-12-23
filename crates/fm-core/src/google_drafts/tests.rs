@@ -87,7 +87,7 @@ fn raw(store: &Store, lease: &GoogleDraftLease) -> Vec<u8> {
     let bytes =
         load_google_draft_upload(lease.take_upload(), &CancellationToken::default()).unwrap();
     assert_eq!(
-        format!("{:x}", Sha256::digest(&bytes)),
+        format!("{:x}", HexDisplay(&Sha256::digest(&bytes))),
         lease.upload_sha256()
     );
     assert_eq!(
@@ -183,7 +183,7 @@ fn recipient_free_create_dual_hash_baseline_newer_authored_text_and_noop() {
     assert_eq!(status["baseline"]["upload_sha256"], lease.upload_sha256());
     assert_eq!(
         status["baseline"]["observed_sha256"],
-        format!("{:x}", Sha256::digest(&normalized))
+        format!("{:x}", HexDisplay(&Sha256::digest(&normalized)))
     );
     assert_eq!(status["fidelity_warning"], false);
     assert_eq!(status["baseline"]["content_matches"], true);

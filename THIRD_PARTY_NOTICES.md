@@ -21,7 +21,7 @@ and [crates/fm-calendar/vendor/rrule/FUCKMAIL-PATCH.md](crates/fm-calendar/vendo
 
 ## Rust crates
 
-`fm-engine` and `fm` statically link about 330 crates from crates.io, almost all
+`fm-engine` and `fm` statically link about 340 crates from crates.io, almost all
 under MIT, Apache-2.0 or similar permissive licenses; OpenPGP uses
 [rpgp](https://github.com/rpgp/rpgp) (`pgp`, MIT OR Apache-2.0) and its RustCrypto
 dependencies. The exact list for a build

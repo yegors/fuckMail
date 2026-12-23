@@ -543,7 +543,7 @@ mod tests {
     fn progress(s: &Store) -> Value {
         s.local_model_progress(Some(ACCOUNT)).unwrap()["accounts"][0].clone()
     }
-    fn measured_progress(s: &Store) -> (Value, u64) {
+    fn measured_progress(s: &mut Store) -> (Value, u64) {
         use std::sync::{
             atomic::{AtomicU64, Ordering},
             Arc,
@@ -556,24 +556,25 @@ mod tests {
                 observed.fetch_add(1, Ordering::Relaxed);
                 false
             }),
-        );
+        )
+        .unwrap();
         let value = progress(s);
-        s.db.progress_handler(0, None::<fn() -> bool>);
+        s.db.progress_handler(0, None::<fn() -> bool>).unwrap();
         (value, steps.load(Ordering::Relaxed))
     }
 
     #[test]
     fn progress_polls_reuse_counts_across_unrelated_writes() {
-        let (_dir, s) = store();
-        let (first, scanned) = measured_progress(&s);
-        let (again, cached) = measured_progress(&s);
+        let (_dir, mut s) = store();
+        let (first, scanned) = measured_progress(&mut s);
+        let (again, cached) = measured_progress(&mut s);
         assert_eq!(again, first);
         assert!(cached * 10 < scanned, "cached={cached}, scan={scanned}");
         s.db.execute("UPDATE calendar_publication SET revision=revision+1", [])
             .unwrap();
         s.db.execute("UPDATE meta SET value=value+1 WHERE key='revision'", [])
             .unwrap();
-        let (again, after_unrelated) = measured_progress(&s);
+        let (again, after_unrelated) = measured_progress(&mut s);
         assert_eq!(again, first);
         assert!(after_unrelated * 10 < scanned);
         eprintln!(
@@ -592,7 +593,7 @@ mod tests {
         let next = s.local_model_next(&[], None, 1, &[]).unwrap().remove(0);
         finish(&s, &next);
         // A poll that accepts a recent count skips the recount...
-        let (_, recount) = measured_progress(&s);
+        let (_, recount) = measured_progress(&mut s);
         let first_done = first["done"].as_i64().unwrap();
         assert_eq!(
             within(&s, minute)["done"],

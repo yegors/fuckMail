@@ -2880,3 +2880,18 @@ The founder asked for attached emails to be viewable in the app, with a fitting 
 - **Not changed.** A 35 MB message of 4.4 million tiny parts still takes about 800 MB to parse; it has nothing to do with nesting.
 
 Core112, Mail UI173, CLI71, Gmail49, Quality110. One added method and optional parameters; no schema, fixture or protocol version change.
+
+## D239 — Rust 1.89, and the libraries that waited for it (2026-12-23T23:15:49Z)
+
+The founder asked for the move to Rust 1.89, for the four advisory ignores it makes unnecessary to go, and for Dependabot's grouped update (pull request 28) to be brought in with it. That update could not build by itself: several of its libraries changed their interfaces.
+
+- **Advisories.** rusqlite 0.44 (SQLite 3.55), pgp 0.23, rsa 0.10, crypto-bigint 0.7 and curve25519-dalek 5 carry the fixes, so `deny.toml` keeps only `chrono` and `chrono-tz`. D224's two ignores are gone.
+- **pgp 0.23.1, not 0.23.0.** 0.23.0 can write new RSA keys that GnuPG 2.5.19 and later refuse.
+- **ammonia 4.2.7, not 4.2.6.** An advisory against 4.2.6 (RUSTSEC-2026-0716) appeared during the work. The app allows neither tag it needs, so mail was not exposed.
+- **Sign-in tokens.** jsonwebtoken 12 verifies with the `rsa` crate, which accepts keys from 1024 bits; the one before refused anything under 2048. The app now checks for 2048 itself.
+- **OpenPGP signatures.** Asking a message that failed while being read for its signatures used to panic inside the library; it now returns an error. The app shows that as a damaged message, never as one without a signature.
+- **SQLite hooks.** Installing one can now fail. That stops the profile from opening, or the read, rather than leaving changes uncounted.
+- **Left out: mail-parser 1.0.** It needs Rust 1.98 and has another API, and the app carries its own patched 0.11.9 (D238).
+- **Verification.** On macOS (arm64): the Rust workspace, Clippy and the advisories check. A demo profile made by the previous build, with a sealed key and a draft, reads back identically in the new one, and still opens in the old one after that. GnuPG 2.4.8 reads exported Curve25519 and RSA 4096 keys and our signed and encrypted mail. The HTML cleaner's output is identical on 14,983 generated documents, so stored sanitized mail stays valid. Not checked: a live Google account; Windows and Linux are left to CI.
+
+Quality111. No schema, fixture or protocol change.

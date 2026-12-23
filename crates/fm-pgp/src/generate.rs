@@ -5,16 +5,17 @@
 //! that certifies and signs with a Curve25519 encryption subkey, as GnuPG,
 //! Thunderbird and Proton create. RSA 4096 is for older software. Both prefer
 //! AES-256 and SHA-512 and announce MDC (SEIPDv1) support.
-use crate::{PgpError, Result};
+use crate::{os_rng, PgpError, Result};
 use pgp::{
     composed::{
         EncryptionCaps, KeyType, SecretKeyParamsBuilder, SignedSecretKey, SubkeyParamsBuilder,
     },
     crypto::{ecc_curve::ECCCurve, hash::HashAlgorithm, sym::SymmetricKeyAlgorithm},
     packet::{KeyFlags, SignatureConfig, SignatureType, Subpacket, SubpacketData},
-    types::{CompressionAlgorithm, Duration, KeyDetails, Password, Tag, Timestamp},
+    types::{CompressionAlgorithm, ExpirationDuration, KeyDetails, Password, Tag, Timestamp},
 };
 use smallvec::smallvec;
+use std::num::NonZero;
 
 /// The key algorithm for a new key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,7 +68,7 @@ fn user_id(name: &str, email: &str) -> Result<String> {
 }
 
 /// Expiry durations are 32-bit seconds from the key's creation.
-fn duration(created: u64, expires_in: Option<u64>, now: u64) -> Result<Option<Duration>> {
+fn duration(created: u64, expires_in: Option<u64>, now: u64) -> Result<Option<ExpirationDuration>> {
     let Some(expires_in) = expires_in else {
         return Ok(None);
     };
@@ -78,8 +79,9 @@ fn duration(created: u64, expires_in: Option<u64>, now: u64) -> Result<Option<Du
         .saturating_add(expires_in)
         .checked_sub(created)
         .and_then(|s| u32::try_from(s).ok())
+        .and_then(NonZero::new)
         .ok_or_else(|| invalid("That expiry date is too far away"))?;
-    Ok(Some(Duration::from_secs(seconds)))
+    Ok(Some(ExpirationDuration::from_secs(seconds)))
 }
 
 /// Generates a new secret key. Its secret parts are not passphrase-protected;
@@ -120,7 +122,7 @@ pub fn generate(request: &NewKey) -> Result<SignedSecretKey> {
         ])
         .subkey(subkey.build().map_err(|e| invalid(&e.to_string()))?);
     let params = params.build().map_err(|e| invalid(&e.to_string()))?;
-    let key = params.generate(rand::rngs::OsRng).map_err(internal)?;
+    let key = params.generate(&mut os_rng()).map_err(internal)?;
     let created = u64::from(key.primary_key.created_at().as_secs());
     set_expiry(&key, request.expires_in, created)
 }
@@ -135,7 +137,7 @@ pub fn set_expiry(
     now: u64,
 ) -> Result<SignedSecretKey> {
     let mut key = key.clone();
-    let mut rng = rand::rngs::OsRng;
+    let mut rng = os_rng();
     let password = Password::empty();
     let created = u64::from(key.primary_key.created_at().as_secs());
     let lifetime = duration(created, expires_in, now)?;

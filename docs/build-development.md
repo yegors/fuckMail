@@ -36,7 +36,7 @@ Bootstrap installs into the ignored `.tools/` directory and leaves system instal
 | --- | --- | --- |
 | CMake, Ninja, aqtinstall | 3.31.6, 1.11.1.4, 3.3.0 | Python venv in `.tools/bootstrap` |
 | Qt | 6.11.2: qtbase, qtdeclarative, qttools, qtsvg, qttranslations, Qt Multimedia (Linux adds ICU) | `.tools/Qt/6.11.2/<kit>` |
-| Rust | 1.88.0 with rustfmt and clippy | A matching `rustc` on PATH, else a local rustup in `.tools/rustup` and `.tools/cargo` |
+| Rust | 1.89.0 with rustfmt and clippy | A matching `rustc` on PATH, else a local rustup in `.tools/rustup` and `.tools/cargo` |
 | Inno Setup (Windows) | 7.1.0, SHA-256 checked | `.tools/innosetup-7.1.0` |
 
 Pins live in [scripts/toolchain.json](../scripts/toolchain.json), [rust-toolchain.toml](../rust-toolchain.toml) and `scripts/bootstrap-requirements.txt`. Qt comes from the official archives through aqtinstall (no Qt account needed); [scripts/bootstrap_qt.py](../scripts/bootstrap_qt.py) works around [aqtinstall#1007](https://github.com/miurahr/aqtinstall/issues/1007) for Qt 6.11.2 on Windows, so revisit it when either pin changes. To use your own Qt 6.11.2 kit with Qt Multimedia, set `FM_QT_ROOT`.

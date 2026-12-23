@@ -1,5 +1,6 @@
 //! Live profile identity and verified-provider account bindings. No credentials.
 use crate::{err, Result, Store};
+use base16ct::HexDisplay;
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -131,7 +132,10 @@ pub fn google_account_id(subject: &str) -> Result<String> {
     if subject.is_empty() || subject.len() > 255 || subject.chars().any(char::is_control) {
         return Err(err("invalid_identity", "Invalid Google account identity"));
     }
-    Ok(format!("google-{:x}", Sha256::digest(subject.as_bytes())))
+    Ok(format!(
+        "google-{:x}",
+        HexDisplay(&Sha256::digest(subject.as_bytes()))
+    ))
 }
 
 impl Store {

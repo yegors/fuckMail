@@ -1,6 +1,7 @@
 //! Received attachments resolved from verified original MIME, and incremental
 //! conversion of older decoded copies. Authored files stay standalone blobs.
 use crate::{content::BlobStore, err, local_content, Result, Store};
+use base16ct::HexDisplay;
 use fm_google::transport::CancellationToken;
 use rusqlite::{params, OptionalExtension};
 use sha2::{Digest, Sha256};
@@ -51,7 +52,7 @@ pub(crate) fn read(
         .nth(source.index)
         .ok_or_else(unavailable)?;
     let bytes = part.contents();
-    if bytes.len() as u64 != size || format!("{:x}", Sha256::digest(bytes)) != hash {
+    if bytes.len() as u64 != size || format!("{:x}", HexDisplay(&Sha256::digest(bytes))) != hash {
         return Err(unavailable());
     }
     Ok(bytes.to_vec())
@@ -82,7 +83,7 @@ pub(crate) fn read_cached(
     crate::content::open_regular(&path)?
         .take(size + 1)
         .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 != size || format!("{:x}", Sha256::digest(&bytes)) != hash {
+    if bytes.len() as u64 != size || format!("{:x}", HexDisplay(&Sha256::digest(&bytes))) != hash {
         return Err(unavailable());
     }
     Ok(bytes)
@@ -121,7 +122,7 @@ pub(crate) fn verify_parts(
             .ok_or_else(unavailable)?
             .contents();
         if bytes.len() as u64 != attachment.size
-            || format!("{:x}", Sha256::digest(bytes)) != attachment.hash
+            || format!("{:x}", HexDisplay(&Sha256::digest(bytes))) != attachment.hash
         {
             return Err(unavailable());
         }
@@ -218,7 +219,7 @@ pub fn prepare_migration(
                     return Err(err("cancelled", "Attachment conversion stopped"));
                 }
                 let bytes = part.contents();
-                let hash = format!("{:x}", Sha256::digest(bytes));
+                let hash = format!("{:x}", HexDisplay(&Sha256::digest(bytes)));
                 for (candidate, entry) in plan.candidates.iter().enumerate() {
                     if entry.hash == hash && entry.size == bytes.len() as u64 {
                         parts.push((candidate, index));

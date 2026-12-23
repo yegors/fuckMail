@@ -7,6 +7,7 @@
 //! otherwise), are validated as a whole, and are idempotent per request ID
 //! through `preference_operations`.
 use crate::*;
+use base16ct::HexDisplay;
 use rusqlite::params;
 use sha2::{Digest, Sha256};
 
@@ -103,7 +104,7 @@ impl Store {
     pub(crate) fn preferences_save(&self, p: &Value) -> Result<Value> {
         fields(p, &["preferences", "expected_revision", "request_id"])?;
         let request = string(p, "request_id")?;
-        let fingerprint = format!("{:x}", Sha256::digest(serde_json::to_vec(p)?));
+        let fingerprint = format!("{:x}", HexDisplay(&Sha256::digest(serde_json::to_vec(p)?)));
         let tx = self.db.unchecked_transaction()?;
         let prior: Option<(String, String)> = tx
             .query_row(
@@ -489,7 +490,10 @@ impl Store {
         let request = string(p, "request_id")?;
         let fingerprint = format!(
             "{:x}",
-            Sha256::digest(serde_json::to_vec(&json!(["account_update", p]))?)
+            HexDisplay(&Sha256::digest(serde_json::to_vec(&json!([
+                "account_update",
+                p
+            ]))?))
         );
         let tx = self.db.unchecked_transaction()?;
         let prior: Option<(String, String)> = tx
@@ -1384,7 +1388,7 @@ lines"]}),
                     "old-preferences",
                     format!(
                         "{:x}",
-                        Sha256::digest(serde_json::to_vec(&command).unwrap())
+                        HexDisplay(&Sha256::digest(serde_json::to_vec(&command).unwrap()))
                     ),
                     receipt.to_string()
                 ],

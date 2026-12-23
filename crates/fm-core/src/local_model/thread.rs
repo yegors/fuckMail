@@ -3,6 +3,7 @@
 //! never labels anything and never counts as queue progress.
 use super::{same_snapshot, same_stored, stale};
 use crate::{err, Result, Store};
+use base16ct::HexDisplay;
 use fm_assist::ollama::{self, Settings};
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
@@ -184,9 +185,9 @@ impl Store {
         self.local_model_validate_thread(p)?;
         let prompt = format!(
             "{:x}",
-            Sha256::digest(
+            HexDisplay(&Sha256::digest(
                 format!("{}\0{}", ollama::THREAD_SYSTEM, ollama::THREAD_USER).as_bytes()
-            )
+            ))
         );
         let result = json!({"task":TASK,"target":p.conversation,"conversation_id":p.conversation,
             "output":{"summary":summary,"source_ids":p.source_ids},"source_ids":p.source_ids,
@@ -228,7 +229,7 @@ fn snapshot(lifecycle: i64, subject: &str, members: &[Member]) -> Value {
         .iter()
         .map(|m| {
             json!({"id":m.id,"source_hash":m.source_hash,"sent":m.sent,"date":m.date,
-                "text_hash":format!("{:x}",Sha256::digest(m.body.as_bytes()))})
+                "text_hash":format!("{:x}",HexDisplay(&Sha256::digest(m.body.as_bytes())))})
         })
         .collect();
     json!({"lifecycle":lifecycle,"subject":subject,"members":members})

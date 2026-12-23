@@ -3,6 +3,7 @@
 use crate::{
     composition, content::BlobStore, err, fields, id, local_content, string, Result, Store,
 };
+use base16ct::HexDisplay;
 use fm_google::transport::CancellationToken;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -1599,7 +1600,9 @@ pub fn prepare_google_draft(
     // preparation of one request carries the same Message-ID.
     let digest = format!(
         "{:x}",
-        Sha256::digest(format!("{}\0{}", plan.scope.account, request_id(&plan.params)?).as_bytes())
+        HexDisplay(&Sha256::digest(
+            format!("{}\0{}", plan.scope.account, request_id(&plan.params)?).as_bytes()
+        ))
     );
     let (request, identity) = composition::compose_prepared(
         &plan.retained.blobs,

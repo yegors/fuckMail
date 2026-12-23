@@ -1,5 +1,6 @@
 //! PGP/MIME signing, encryption and opening, against our own output and
 //! messages GnuPG made.
+use base16ct::HexDisplay;
 use fm_pgp::{
     encrypt_message, generate, inspect_message, open_message, parse_keys, sign_message,
     signing_key, unlock, Algorithm, Decryption, Keyring, NewKey, ParsedKey, Recipient,
@@ -61,7 +62,7 @@ fn composed(from: &str, to: &str, bcc: Option<&str>) -> Vec<u8> {
         account_id: "acct".into(),
         filename: "plan.txt".into(),
         content_type: "text/plain".into(),
-        sha256: format!("{:x}", Sha256::digest(&bytes)),
+        sha256: format!("{:x}", HexDisplay(&Sha256::digest(&bytes))),
         bytes,
         content_id: None,
     };
@@ -590,7 +591,7 @@ fn only_document_signatures_count() {
     };
     // The same bytes signed as a document verify; the certification doesn't count.
     let document = DetachedSignature::sign_binary_data(
-        rand::rngs::OsRng,
+        &mut rand::rng(),
         &ann.primary_key,
         &Password::empty(),
         HashAlgorithm::Sha512,
@@ -843,9 +844,9 @@ fn signatures_name_their_intended_recipients() {
     // still verifies, but names Bob and Ann, not Carol.
     let entity = text_of(&raw);
     let mut builder = MessageBuilder::from_bytes("", entity.into_bytes())
-        .seipd_v1(rand::rngs::OsRng, SymmetricKeyAlgorithm::AES256);
+        .seipd_v1(&mut rand::rng(), SymmetricKeyAlgorithm::AES256);
     builder
-        .encrypt_to_key(rand::rngs::OsRng, &carol_public.public_subkeys[0].key)
+        .encrypt_to_key(&mut rand::rng(), &carol_public.public_subkeys[0].key)
         .unwrap();
     let hashed = vec![
         Subpacket::regular(SubpacketData::IssuerFingerprint(
@@ -875,7 +876,7 @@ fn signatures_name_their_intended_recipients() {
         },
     );
     let armored = builder
-        .to_armored_string(rand::rngs::OsRng, ArmorOptions::default())
+        .to_armored_string(&mut rand::rng(), ArmorOptions::default())
         .unwrap();
     let forwarded = format!(
         "From: Ann <ann@example.test>\r\nTo: carol@example.test\r\nSubject: Plan\r\nMIME-Version: 1.0\r\nContent-Type: multipart/encrypted; protocol=\"application/pgp-encrypted\"; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: application/pgp-encrypted\r\n\r\nVersion: 1\r\n\r\n--b\r\nContent-Type: application/octet-stream\r\n\r\n{}\r\n--b--\r\n",
@@ -1034,8 +1035,9 @@ fn gnupg_reads_our_messages() {
         "{stderr}"
     );
     let plain = String::from_utf8_lossy(&out.stdout);
+    // The protected headers come first, so the type isn't the opening line.
     assert!(
-        plain.starts_with("Content-Type: multipart/mixed"),
+        plain.contains("\nContent-Type: multipart/mixed;"),
         "{plain}"
     );
     assert!(plain.contains("plan.txt"));

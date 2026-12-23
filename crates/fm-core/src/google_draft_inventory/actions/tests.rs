@@ -541,7 +541,7 @@ fn invocation_proof_distinguishes_early_refusal_from_an_attempted_authored_commi
     let proof = prepare_google_draft_authoring(plan, None, &CancellationToken::default()).unwrap();
     // Reject the actual COMMIT, after authored rows were written. Its error
     // remains conservative even though SQLite rolls back this test transaction.
-    store.db.commit_hook(Some(|| true));
+    store.db.commit_hook(Some(|| true)).unwrap();
     let failure = store.google_draft_authoring_finish(proof).unwrap_err();
     assert_ne!(
         failure.details["draft_authoring_invocation_finished_without_commit"],

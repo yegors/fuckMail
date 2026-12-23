@@ -1,6 +1,7 @@
 //! Core-owned model settings, one email's model input and its saved results.
 mod thread;
 use crate::{err, fields, string, Result, Store};
+use base16ct::HexDisplay;
 use fm_assist::ollama::{self, Settings};
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
@@ -302,7 +303,7 @@ impl Store {
         target: &str,
     ) -> Result<Value> {
         let lifecycle = self.require_active_account(account)?;
-        let member=self.db.query_row("SELECT m.id,m.source_hash,m.sent,m.subject,m.sender_name,m.sender_email,m.recipient,m.sent_at,m.body,COALESCE(k.kind,'unknown'),COALESCE(k.provenance,'') FROM messages m LEFT JOIN message_sender_kinds k ON k.account=m.account AND k.message_id=m.id AND k.source_hash=m.source_hash WHERE m.account=?1 AND m.conversation_id=?2 AND m.id=?3",params![account,conversation,target],|r|{let body:String=r.get(8)?;Ok(json!({"id":r.get::<_,String>(0)?,"source_hash":r.get::<_,String>(1)?,"sent":r.get::<_,bool>(2)?,"subject":r.get::<_,String>(3)?,"sender_name":r.get::<_,String>(4)?,"sender_email":r.get::<_,String>(5)?,"recipient":r.get::<_,String>(6)?,"date":r.get::<_,String>(7)?,"text_hash":format!("{:x}",Sha256::digest(body.as_bytes())),"kind":r.get::<_,String>(9)?,"provenance":r.get::<_,String>(10)?}))}).optional()?.ok_or_else(||err("not_found","Message not found"))?;
+        let member=self.db.query_row("SELECT m.id,m.source_hash,m.sent,m.subject,m.sender_name,m.sender_email,m.recipient,m.sent_at,m.body,COALESCE(k.kind,'unknown'),COALESCE(k.provenance,'') FROM messages m LEFT JOIN message_sender_kinds k ON k.account=m.account AND k.message_id=m.id AND k.source_hash=m.source_hash WHERE m.account=?1 AND m.conversation_id=?2 AND m.id=?3",params![account,conversation,target],|r|{let body:String=r.get(8)?;Ok(json!({"id":r.get::<_,String>(0)?,"source_hash":r.get::<_,String>(1)?,"sent":r.get::<_,bool>(2)?,"subject":r.get::<_,String>(3)?,"sender_name":r.get::<_,String>(4)?,"sender_email":r.get::<_,String>(5)?,"recipient":r.get::<_,String>(6)?,"date":r.get::<_,String>(7)?,"text_hash":format!("{:x}",HexDisplay(&Sha256::digest(body.as_bytes()))),"kind":r.get::<_,String>(9)?,"provenance":r.get::<_,String>(10)?}))}).optional()?.ok_or_else(||err("not_found","Message not found"))?;
         if member["sent"] == true {
             return Err(err(
                 "invalid_request",
@@ -539,7 +540,9 @@ impl Store {
         }
         let prompt = format!(
             "{:x}",
-            Sha256::digest(format!("{}\0{}", p.settings.system, p.settings.user).as_bytes())
+            HexDisplay(&Sha256::digest(
+                format!("{}\0{}", p.settings.system, p.settings.user).as_bytes()
+            ))
         );
         let mut items = Vec::new();
         for (task, persist) in [("classification", classify), ("summary", summarize)] {

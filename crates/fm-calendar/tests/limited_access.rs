@@ -153,7 +153,7 @@ fn master_privacy_and_private_exception_both_survive_limited_writer_expansion() 
     for access in [Access::Reader, Access::WriterWithoutPrivateAccess] {
         let rows = project_event_in_window(
             &private,
-            &[child.clone()],
+            std::slice::from_ref(&child),
             "America/Toronto",
             window(),
             access,
@@ -171,7 +171,7 @@ fn master_privacy_and_private_exception_both_survive_limited_writer_expansion() 
     let child = exception(true);
     let rows = project_event_in_window(
         &public,
-        &[child.clone()],
+        std::slice::from_ref(&child),
         "America/Toronto",
         window(),
         Access::WriterWithoutPrivateAccess,
@@ -280,7 +280,7 @@ fn collection_projection_groups_instances_and_cancelled_parent_suppresses_childr
     let access = Access::WriterWithoutPrivateAccess;
     let expected = project_event_in_window(
         &master,
-        &[child.clone()],
+        std::slice::from_ref(&child),
         "America/Toronto",
         window(),
         access,
@@ -301,7 +301,7 @@ fn collection_projection_groups_instances_and_cancelled_parent_suppresses_childr
         "work",
         "primary",
         "America/Toronto",
-        &[child.source.clone()],
+        std::slice::from_ref(&child.source),
         window(),
         access,
     )

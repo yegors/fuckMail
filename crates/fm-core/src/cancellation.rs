@@ -45,11 +45,11 @@ impl Store {
     ) -> Result<T> {
         let token = Arc::clone(&cancelled);
         self.db
-            .progress_handler(1000, Some(move || token.load(Ordering::Acquire)));
+            .progress_handler(1000, Some(move || token.load(Ordering::Acquire)))?;
         let result = query(self);
         // Remove the old owner's callback before the single writer accepts any
         // next request. A late cancellation cannot interrupt that next owner.
-        self.db.progress_handler(0, None::<fn() -> bool>);
+        self.db.progress_handler(0, None::<fn() -> bool>)?;
         if cancelled.load(Ordering::Acquire) {
             Err(err("cancelled", "Request owner disconnected"))
         } else {

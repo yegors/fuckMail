@@ -1,6 +1,7 @@
 //! Explicit local diagnostic: durable draft -> MIME -> synthetic capture.
 //! There is no network transport and this operation never clears or sends a draft.
 use crate::{err, fields, string, Result, Store};
+use base16ct::HexDisplay;
 use fm_google::send::{
     submit_once, SendJournal, SendOperation, SendState, SubmissionResult, SubmissionTransport,
 };
@@ -411,7 +412,9 @@ impl Store {
         std::fs::File::open(path)?
             .take(size + 1)
             .read_to_end(&mut bytes)?;
-        if bytes.len() as u64 != size || format!("{:x}", Sha256::digest(&bytes)) != hash {
+        if bytes.len() as u64 != size
+            || format!("{:x}", HexDisplay(&Sha256::digest(&bytes))) != hash
+        {
             return Err(err(
                 "content_unavailable",
                 "Capture content failed verification",
@@ -483,7 +486,9 @@ pub(crate) fn prepare_capture_content(
             .as_secs();
         let digest = format!(
             "{:x}",
-            Sha256::digest(format!("{account}\0{}", request.request_id).as_bytes())
+            HexDisplay(&Sha256::digest(
+                format!("{account}\0{}", request.request_id).as_bytes()
+            ))
         );
         let (compose_request, identity) = crate::composition::compose_prepared(
             blobs,
@@ -756,7 +761,7 @@ impl SubmissionTransport for LocalCapture {
         // address resolution, SMTP envelope or network service exists on this path.
         match self.outcome {
             Outcome::Accepted => SubmissionResult::Accepted {
-                message_id: format!("synthetic-{:x}", Sha256::digest(mime)),
+                message_id: format!("synthetic-{:x}", HexDisplay(&Sha256::digest(mime))),
                 thread_id: self.thread_id.clone(),
             },
             Outcome::Unknown => SubmissionResult::NoDefinitiveResponse,
@@ -1024,7 +1029,10 @@ mod tests {
         assert_eq!(attachments[0].attachment_name(), Some("Q3-infra-v4-0.txt"));
         assert_eq!(attachments[0].contents(), attachment_bytes);
         assert_eq!(
-            format!("{:x}", Sha256::digest(attachments[0].contents())),
+            format!(
+                "{:x}",
+                HexDisplay(&Sha256::digest(attachments[0].contents()))
+            ),
             hash
         );
         assert_eq!(reopened.draft(ACCOUNT, THREAD).unwrap(), draft);

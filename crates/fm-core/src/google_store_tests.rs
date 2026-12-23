@@ -771,7 +771,7 @@ fn images_the_html_shows_are_not_attachments_and_old_rows_are_tidied() {
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .unwrap();
-    let snake = format!("{:x}", Sha256::digest([0u8, 1, 2, 255]));
+    let snake = format!("{:x}", HexDisplay(&Sha256::digest([0u8, 1, 2, 255])));
     store.db.execute("INSERT INTO attachments(account,id,message_id,name,mime_type,size,state,blob_hash) VALUES('windscribe','old-snake',?1,'userPageIcon1.png','image/png',4,'available',?2)", params![mid, snake]).unwrap();
     assert!(!hash.is_empty());
     assert!(!store.repair_inline_attachments(50).unwrap());

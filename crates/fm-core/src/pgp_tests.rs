@@ -807,7 +807,7 @@ fn mail_synced_before_openpgp_support_is_repaired() {
         .db
         .execute(
             "INSERT INTO attachments(account,id,message_id,name,mime_type,size,state,blob_hash) VALUES(?1,'plumbing',?2,'encrypted.asc','application/pgp-encrypted',10,'available',?3)",
-            rusqlite::params![account, message, format!("{:x}", sha2::Digest::finalize(<sha2::Sha256 as sha2::Digest>::new()))],
+            rusqlite::params![account, message, format!("{:x}", base16ct::HexDisplay(&sha2::Digest::finalize(<sha2::Sha256 as sha2::Digest>::new())))],
         )
         .unwrap();
     while store.repair_pgp_messages(10).unwrap() {}

@@ -1,5 +1,6 @@
 //! Atomic, explicitly requested local changes and live delivery intent.
 use crate::{err, fields, id, string, CoreError, Result, Store};
+use base16ct::HexDisplay;
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -117,7 +118,9 @@ impl Store {
                     old_fingerprint
                         == format!(
                             "{:x}",
-                            Sha256::digest(serde_json::to_vec(&json!([method, original]))?)
+                            HexDisplay(&Sha256::digest(serde_json::to_vec(&json!([
+                                method, original
+                            ]))?))
                         )
                 } else {
                     false
@@ -483,7 +486,7 @@ impl Store {
 pub(crate) fn fingerprint(method: &str, p: &Value) -> Result<String> {
     Ok(format!(
         "{:x}",
-        Sha256::digest(serde_json::to_vec(&json!([method, p]))?)
+        HexDisplay(&Sha256::digest(serde_json::to_vec(&json!([method, p]))?))
     ))
 }
 

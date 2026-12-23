@@ -90,7 +90,7 @@ fn local_import_capture_restart_and_replay_preserve_bytes_and_received_queries()
     assert_eq!(reply["attachment"]["mime_type"], "application/octet-stream");
     assert_eq!(
         reply["attachment"]["sha256"],
-        format!("{:x}", Sha256::digest(bytes))
+        format!("{:x}", HexDisplay(&Sha256::digest(bytes)))
     );
     assert_eq!(table(&store, "messages"), messages);
     assert_eq!(table(&store, "message_fts"), fts);
@@ -602,6 +602,9 @@ fn local_concurrent_capture_exports_publish_one_verified_copy() {
     assert_eq!(finish(&mut store, left.join().unwrap()), captured);
     assert_eq!(finish(&mut store, right.join().unwrap()), captured);
     let bytes = std::fs::read(captured["path"].as_str().unwrap()).unwrap();
-    assert_eq!(format!("{:x}", Sha256::digest(&bytes)), captured["sha256"]);
+    assert_eq!(
+        format!("{:x}", HexDisplay(&Sha256::digest(&bytes))),
+        captured["sha256"]
+    );
     assert_eq!(table(&store, "capture_operations").len(), 1);
 }

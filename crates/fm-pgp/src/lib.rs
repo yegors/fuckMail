@@ -14,6 +14,8 @@ mod mime;
 mod open;
 mod seal;
 
+use rand::{rand_core::UnwrapErr, rngs::SysRng};
+
 pub use cert::{
     encryption_keys, inspect, signing_key, Cert, KeyInfo, KeyRef, KeyStatus, SecretRef, SubkeyInfo,
 };
@@ -61,6 +63,13 @@ impl std::fmt::Display for PgpError {
 impl std::error::Error for PgpError {}
 
 pub type Result<T> = std::result::Result<T, PgpError>;
+
+/// The operating system's random number generator, the source of every key,
+/// nonce and session key here. It panics when the system has no randomness to
+/// give rather than continue with weak keys.
+pub(crate) fn os_rng() -> UnwrapErr<SysRng> {
+    UnwrapErr(SysRng)
+}
 
 /// Uppercase hex, as fingerprints and key IDs are shown and stored.
 pub(crate) fn hex(bytes: &[u8]) -> String {

@@ -3,6 +3,7 @@
 //! Also the local side of deleting mail for good from Spam or Trash.
 use crate::view_cache::ViewCache;
 use crate::{err, id, Result, Store};
+use base16ct::HexDisplay;
 use rusqlite::params;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
@@ -130,7 +131,7 @@ pub fn remote_attachment_file(
     name: &str,
     bytes: &[u8],
 ) -> Result<(PathBuf, String)> {
-    let digest = format!("{:x}", Sha256::digest(bytes));
+    let digest = format!("{:x}", HexDisplay(&Sha256::digest(bytes)));
     let extension: String = name
         .rsplit_once('.')
         .map(|(_, ext)| ext)

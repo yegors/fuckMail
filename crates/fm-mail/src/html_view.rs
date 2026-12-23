@@ -5,7 +5,7 @@
 //! `data:` images stay in the returned manifest, so a renderer cannot reach the
 //! network or the file system by itself. Pure transform: no I/O.
 use cssparser::{
-    AtRuleParser, CowRcStr, DeclarationParser, ParseError, Parser, ParserInput, ParserState,
+    AtRuleParser, CowRcStr, DeclarationParser, ParseError, Parser, ParserState,
     QualifiedRuleParser, RuleBodyItemParser, RuleBodyParser, StyleSheetParser, ToCss, Token,
 };
 use html5ever::tendril::TendrilSink;
@@ -858,7 +858,7 @@ impl Walk {
         match &node.data {
             NodeData::Text { contents } => self.text(&contents.borrow()),
             NodeData::Element { name, .. } => {
-                let tag = name.local.as_ref().to_ascii_lowercase();
+                let tag = str::to_ascii_lowercase(&name.local);
                 if tag == "style" || tag == "head" || DROP_WITH_CONTENT.contains(&tag.as_str()) {
                     return;
                 }
@@ -1060,7 +1060,7 @@ impl Walk {
             match &node.data {
                 NodeData::Text { contents } => self.text(&contents.borrow()),
                 NodeData::Element { name, .. } => {
-                    let tag = name.local.as_ref().to_ascii_lowercase();
+                    let tag = str::to_ascii_lowercase(&name.local);
                     if tag == "style" || DROP_WITH_CONTENT.contains(&tag.as_str()) {
                         continue;
                     }
@@ -1219,7 +1219,7 @@ impl Walk {
         let mut background = None;
         let mut style = String::new();
         for a in attrs.iter() {
-            let name = a.name.local.as_ref().to_ascii_lowercase();
+            let name = str::to_ascii_lowercase(&a.name.local);
             let value: &str = &a.value;
             match name.as_str() {
                 "href" if tag == "a" => {
@@ -1342,8 +1342,7 @@ impl Walk {
             self.view.limited = true;
             return String::new();
         }
-        let mut input = ParserInput::new(css);
-        let mut parser = Parser::new(&mut input);
+        let mut parser = Parser::new(css);
         let mut out = Vec::new();
         let mut decls = Declarations {
             walk: self,
@@ -1397,8 +1396,7 @@ impl Walk {
             self.view.limited = true;
             return;
         }
-        let mut input = ParserInput::new(css);
-        let mut parser = Parser::new(&mut input);
+        let mut parser = Parser::new(css);
         let mut rules = Rules {
             walk: self,
             media: None,
@@ -2206,7 +2204,7 @@ fn attr(node: &Handle, name: &str) -> Option<String> {
     attrs
         .borrow()
         .iter()
-        .find(|a| a.name.local.as_ref().eq_ignore_ascii_case(name))
+        .find(|a| str::eq_ignore_ascii_case(&a.name.local, name))
         .map(|a| a.value.to_string())
 }
 
@@ -2425,20 +2423,20 @@ impl<'i> DeclarationParser<'i> for Declarations<'_, '_> {
     type Declaration = ();
     type Error = ();
 
-    fn parse_value<'t>(
+    fn parse_value(
         &mut self,
         name: CowRcStr<'i>,
-        input: &mut Parser<'i, 't>,
+        input: &mut Parser<'i>,
         _start: &ParserState,
-    ) -> Result<(), ParseError<'i, ()>> {
+    ) -> Result<(), ParseError<()>> {
         let property = name.to_ascii_lowercase();
         if !PROPERTIES.contains(&property.as_str()) {
-            return Err(input.new_custom_error(()));
+            return Err(ParseError::custom(()));
         }
-        let value = value(self.walk, &property, input).map_err(|_| input.new_custom_error(()))?;
+        let value = value(self.walk, &property, input).map_err(|_| ParseError::custom(()))?;
         let value = value.trim();
         if value.is_empty() {
-            return Err(input.new_custom_error(()));
+            return Err(ParseError::custom(()));
         }
         let keyword = value
             .split(' ')
@@ -2480,7 +2478,7 @@ impl<'i> RuleBodyItemParser<'i, (), ()> for Declarations<'_, '_> {
 
 /// True when the rest of `input` is written with CSS escapes, which can spell
 /// `url(` or keywords in ways a later parser may read differently. Leaves `input` unmoved.
-fn escaped(input: &mut Parser<'_, '_>) -> bool {
+fn escaped(input: &mut Parser<'_>) -> bool {
     let state = input.state();
     while input.next_including_whitespace_and_comments().is_ok() {}
     let raw = input.slice_from(state.position()).contains('\\');
@@ -2489,17 +2487,13 @@ fn escaped(input: &mut Parser<'_, '_>) -> bool {
 }
 
 /// Validate one declaration value, token by token. Any unknown token rejects it.
-fn value<'i>(walk: &mut Walk, property: &str, input: &mut Parser<'i, '_>) -> Result<String, ()> {
+fn value<'i>(walk: &mut Walk, property: &str, input: &mut Parser<'i>) -> Result<String, ()> {
     if escaped(input) {
         return Err(());
     }
     let background = matches!(property, "background" | "background-image");
     let mut out = String::new();
-    loop {
-        let token = match input.next_including_whitespace() {
-            Ok(token) => token.clone(),
-            Err(_) => break,
-        };
+    while let Ok(token) = input.next_including_whitespace().cloned() {
         match token {
             Token::WhiteSpace(_) => out.push(' '),
             Token::Comma => out.push(','),
@@ -2603,7 +2597,7 @@ fn value<'i>(walk: &mut Walk, property: &str, input: &mut Parser<'i, '_>) -> Res
                         .parse_nested_block(|p| {
                             let url = p.expect_string().map(|s| s.as_ref().to_owned())?;
                             p.expect_exhausted()?;
-                            Ok::<_, ParseError<'i, ()>>(url)
+                            Ok::<_, ParseError<()>>(url)
                         })
                         .map_err(|_| ())?;
                     let id = walk.resource(&url, None, None, "").ok_or(())?;
@@ -2627,11 +2621,11 @@ fn value<'i>(walk: &mut Walk, property: &str, input: &mut Parser<'i, '_>) -> Res
                                     }
                                     Ok(Token::Comma) => args.push(','),
                                     Ok(Token::Delim('/')) => args.push('/'),
-                                    Ok(_) => return Err(p.new_custom_error(())),
+                                    Ok(_) => return Err(ParseError::custom(())),
                                     Err(_) => break,
                                 }
                             }
-                            Ok::<_, ParseError<'i, ()>>(args)
+                            Ok::<_, ParseError<()>>(args)
                         })
                         .map_err(|_| ())?;
                     let _ = write!(out, "{name}({args})");
@@ -2666,24 +2660,21 @@ impl<'i> QualifiedRuleParser<'i> for Rules<'_> {
     type QualifiedRule = ();
     type Error = ();
 
-    fn parse_prelude<'t>(
-        &mut self,
-        input: &mut Parser<'i, 't>,
-    ) -> Result<Self::Prelude, ParseError<'i, ()>> {
-        selector(input, &mut self.walk.names).map_err(|_| input.new_custom_error(()))
+    fn parse_prelude(&mut self, input: &mut Parser<'i>) -> Result<Self::Prelude, ParseError<()>> {
+        selector(input, &mut self.walk.names).map_err(|_| ParseError::custom(()))
     }
 
-    fn parse_block<'t>(
+    fn parse_block(
         &mut self,
         (prelude, selectors): Self::Prelude,
         _start: &ParserState,
-        input: &mut Parser<'i, 't>,
-    ) -> Result<(), ParseError<'i, ()>> {
+        input: &mut Parser<'i>,
+    ) -> Result<(), ParseError<()>> {
         if self.walk.css_rules >= MAX_CSS_RULES
             || self.walk.css_selectors + selectors.len() > MAX_CSS_SELECTORS
         {
             self.walk.view.limited = true;
-            return Err(input.new_custom_error(()));
+            return Err(ParseError::custom(()));
         }
         let mut out = Vec::new();
         let mut decls = Declarations {
@@ -2713,25 +2704,25 @@ impl<'i> AtRuleParser<'i> for Rules<'_> {
     type AtRule = ();
     type Error = ();
 
-    fn parse_prelude<'t>(
+    fn parse_prelude(
         &mut self,
         name: CowRcStr<'i>,
-        input: &mut Parser<'i, 't>,
-    ) -> Result<String, ParseError<'i, ()>> {
+        input: &mut Parser<'i>,
+    ) -> Result<String, ParseError<()>> {
         // Only one level of `@media`. Every other at-rule goes, including
         // `@import` and `@font-face`, which would load remote resources.
         if self.media.is_some() || !name.eq_ignore_ascii_case("media") {
-            return Err(input.new_custom_error(()));
+            return Err(ParseError::custom(()));
         }
-        media_query(input).map_err(|_| input.new_custom_error(()))
+        media_query(input).map_err(|_| ParseError::custom(()))
     }
 
-    fn parse_block<'t>(
+    fn parse_block(
         &mut self,
         prelude: String,
         _start: &ParserState,
-        input: &mut Parser<'i, 't>,
-    ) -> Result<(), ParseError<'i, ()>> {
+        input: &mut Parser<'i>,
+    ) -> Result<(), ParseError<()>> {
         let before = self.walk.rules.len();
         let mut rules = Rules {
             media: Some(self.walk.media.len()),
@@ -2959,10 +2950,7 @@ impl SelectorList<'_> {
 /// Type, class, id, universal, simple attribute selectors, combinators and a
 /// few structural pseudo-classes. Anything else rejects the whole rule.
 /// Returns the list as written to the output and each selector in it.
-fn selector<'i>(
-    input: &mut Parser<'i, '_>,
-    names: &mut Names,
-) -> Result<(String, Vec<Selector>), ()> {
+fn selector<'i>(input: &mut Parser<'i>, names: &mut Names) -> Result<(String, Vec<Selector>), ()> {
     if escaped(input) {
         return Err(());
     }
@@ -2976,11 +2964,7 @@ fn selector<'i>(
         dot: false,
     };
     let mut start = 0;
-    loop {
-        let token = match input.next_including_whitespace() {
-            Ok(token) => token.clone(),
-            Err(_) => break,
-        };
+    while let Ok(token) = input.next_including_whitespace().cloned() {
         match token {
             Token::WhiteSpace(_) => {
                 out.push(' ');
@@ -3027,16 +3011,16 @@ fn selector<'i>(
                     .parse_nested_block(|p| {
                         let name = p.expect_ident().map(|s| s.to_ascii_lowercase())?;
                         if p.is_exhausted() {
-                            return Ok::<_, ParseError<'i, ()>>(name);
+                            return Ok::<_, ParseError<()>>(name);
                         }
                         p.expect_delim('=')?;
                         let value = match p.next()? {
                             Token::Ident(v) | Token::QuotedString(v) => v.to_string(),
-                            _ => return Err(p.new_custom_error(())),
+                            _ => return Err(ParseError::custom(())),
                         };
                         p.expect_exhausted()?;
                         if !font_family_attr(&value) {
-                            return Err(p.new_custom_error(()));
+                            return Err(ParseError::custom(()));
                         }
                         Ok(format!("{name}=\"{}\"", value.replace(['"', '\''], "")))
                     })
@@ -3051,16 +3035,12 @@ fn selector<'i>(
 }
 
 /// `screen`, `all`, `only`, `and`, `not` and width/colour-scheme features.
-fn media_query<'i>(input: &mut Parser<'i, '_>) -> Result<String, ()> {
+fn media_query<'i>(input: &mut Parser<'i>) -> Result<String, ()> {
     if escaped(input) {
         return Err(());
     }
     let mut out = String::new();
-    loop {
-        let token = match input.next_including_whitespace() {
-            Ok(token) => token.clone(),
-            Err(_) => break,
-        };
+    while let Ok(token) = input.next_including_whitespace().cloned() {
         match token {
             Token::WhiteSpace(_) => out.push(' '),
             Token::Comma => out.push(','),
@@ -3093,10 +3073,10 @@ fn media_query<'i>(input: &mut Parser<'i, '_>) -> Result<String, ()> {
                             {
                                 v.to_ascii_lowercase()
                             }
-                            _ => return Err(p.new_custom_error(())),
+                            _ => return Err(ParseError::custom(())),
                         };
                         p.expect_exhausted()?;
-                        Ok::<_, ParseError<'i, ()>>(format!("({name}:{value})"))
+                        Ok::<_, ParseError<()>>(format!("({name}:{value})"))
                     })
                     .map_err(|_| ())?;
                 out.push_str(&feature);

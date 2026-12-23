@@ -254,7 +254,7 @@ impl Store {
         } else {
             requested
         };
-        let db = Connection::open(profile.join("store.sqlite3"))?;
+        let mut db = Connection::open(profile.join("store.sqlite3"))?;
         db.busy_timeout(std::time::Duration::from_secs(2))?;
         db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA trusted_schema=OFF;")?;
         // Read pages straight from the mapped file instead of copying each 4 KiB
@@ -317,7 +317,7 @@ impl Store {
         }
         db.execute_batch(queries::STATE_LOG_SQL)?;
         let mut store = Self {
-            mail_changes: queries::MailChanges::install(&db),
+            mail_changes: queries::MailChanges::install(&mut db)?,
             db,
             profile: profile.to_owned(),
             _lock: lock,

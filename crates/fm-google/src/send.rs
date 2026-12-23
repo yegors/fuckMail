@@ -2,6 +2,7 @@
 //! the one transport call, and a missing reply is recorded as unknown rather
 //! than retried.
 use crate::{AccountId, GoogleError};
+use base16ct::HexDisplay;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -77,7 +78,7 @@ impl SendOperation {
         Ok(Self {
             account,
             operation_id,
-            mime_sha256: format!("{:x}", Sha256::digest(mime)),
+            mime_sha256: format!("{:x}", HexDisplay(&Sha256::digest(mime))),
             state: SendState::Prepared,
         })
     }
@@ -109,7 +110,7 @@ pub fn submit_once<T: SubmissionTransport, J: SendJournal>(
     journal: &mut J,
 ) -> Result<(), GoogleError> {
     if operation.state != SendState::Prepared
-        || operation.mime_sha256 != format!("{:x}", Sha256::digest(mime))
+        || operation.mime_sha256 != format!("{:x}", HexDisplay(&Sha256::digest(mime)))
     {
         return Err(GoogleError::StaleCheckpoint);
     }
