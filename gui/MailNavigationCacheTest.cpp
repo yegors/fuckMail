@@ -511,6 +511,7 @@ class MailNavigationCacheTest {
     }
 public:
     static void run() {
+        replacedEngine();
         readerFrames();
         preparedReader();
         independentReader();
@@ -570,6 +571,34 @@ public:
     // A sender-kind or label filter narrows the rows on screen at once and in
     // place, and turning it off shows the view seen before it, before Core
     // answers either.
+    // A killed engine's discovery can still be there when the next engine
+    // listens, so a client can pair the old process with the new endpoint.
+    static void replacedEngine() {
+        using GoogleOperationFixture::await;
+        const auto self = QCoreApplication::applicationPid();
+        for (const bool replaced : {true, false}) {
+            GoogleOperationFixture::Engine engine;
+            engine.customRequest = [](auto *, const auto &) { return true; };
+            engine.discovery(self + 100000);
+            MailBackend backend(engine.profile, "unused", nullptr, false, true);
+            int attempts = 0;
+            // The client has read discovery by now, and has not checked the peer yet.
+            QObject::connect(&backend.m_socket, &QLocalSocket::stateChanged, [&](auto state) {
+                if (state == QLocalSocket::ConnectingState && ++attempts == 1 && replaced) engine.discovery(self);
+            });
+            // As start() does, without an engine to launch.
+            backend.m_startupClock.start(); backend.m_launchAttempts = 40;
+            backend.m_connectTimer.start(); backend.attemptConnection();
+            if (replaced) {
+                await([&] { return backend.connected(); }, "a client that met the next engine reads its discovery and connects");
+                require(attempts == 2 && engine.hellos == 1 && backend.error().isEmpty(), "the replaced engine is not reported as an error");
+            } else {
+                await([&] { return !backend.error().isEmpty(); }, "a process discovery does not name is refused");
+                require(!backend.m_connectTimer.isActive() && attempts == 1 && engine.hellos == 0, "the refusal is final and no token is sent");
+            }
+        }
+        qInfo() << "Replaced engine passed: new discovery is followed, an unexpected process is refused.";
+    }
     static void instantFilters() {
         GoogleOperationFixture::Engine syncEngine;
         MailBackend backend(syncEngine.profile, "unused");

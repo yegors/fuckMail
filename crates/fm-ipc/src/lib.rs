@@ -58,7 +58,7 @@ pub struct Request {
 }
 
 /// The profile's `engine.json`, written by the running engine.
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
 pub struct Discovery {
     pub protocol: u32,
     /// Engine process ID; clients require the connected peer to have it.
@@ -257,6 +257,17 @@ pub fn write_discovery(profile: &Path, d: &Discovery) -> io::Result<()> {
         "engine.json",
         d,
     )
+}
+
+/// Removes the `engine.json` of an engine that is gone. Only the holder of the
+/// profile's exclusive writer lock may call this, and it must do so before it
+/// listens: a client could otherwise pair the old PID with the new endpoint
+/// and refuse the new engine as an impostor.
+pub fn remove_stale_discovery(profile: &Path) -> io::Result<()> {
+    match std::fs::remove_file(profile.join("engine.json")) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
 }
 
 /// Written by an engine that permanently refuses its profile (an older or
@@ -575,14 +586,28 @@ impl Client {
                         ));
                     }
                     Err(e) => {
-                        // A wrong peer or bad discovery will not fix itself;
-                        // anything else may be an engine still starting or
+                        // A wrong peer or bad discovery will not fix itself,
+                        // unless a new engine took over between our reading
+                        // the file and connecting. An engine removes the old
+                        // file before it listens, so the file then differs,
+                        // and the next pass checks the new engine in full.
+                        // Anything else may be an engine still starting or
                         // shutting down, so keep trying.
                         if matches!(
                             e.kind(),
                             io::ErrorKind::PermissionDenied | io::ErrorKind::InvalidData
                         ) {
-                            return Err(e);
+                            if read_discovery(&profile).is_ok_and(|now| now == discovery) {
+                                return Err(e);
+                            }
+                            last_connection_failure =
+                                String::from("engine replaced while connecting");
+                            tokio::time::sleep_until(
+                                (tokio::time::Instant::now() + Duration::from_millis(70))
+                                    .min(until),
+                            )
+                            .await;
+                            continue;
                         }
                         last_connection_failure = format!("local transport {:?}", e.kind());
                     }
@@ -852,6 +877,64 @@ mod tests {
         let reply = client.call("status", None, json!({})).await.unwrap();
         assert_eq!(reply["result"]["reply"], "current");
         server.await.unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_wrong_peer_is_retried_only_when_the_engine_was_replaced() {
+        for replaced in [true, false] {
+            let (_temp, profile, listener) = fake_engine();
+            let current = read_discovery(&profile).unwrap();
+            // What a killed engine leaves behind: another process's PID.
+            let stale = Discovery {
+                protocol: 1,
+                pid: current.pid + 1,
+                endpoint: current.endpoint.clone(),
+                token: random_token(),
+            };
+            write_discovery(&profile, &stale).unwrap();
+            let server_profile = profile.clone();
+            let server = tokio::spawn(async move {
+                if replaced {
+                    // This single-threaded test first runs here once the
+                    // client waits for its connection, so the client has read
+                    // the old file and pairs its PID with this listener.
+                    write_discovery(&server_profile, &current).unwrap();
+                    let (first, _) = listener.accept().await.unwrap();
+                    drop(first);
+                    let (next, _) = listener.accept().await.unwrap();
+                    let mut next = BufReader::new(next);
+                    let hello: Value =
+                        serde_json::from_slice(&read_frame(&mut next).await.unwrap().unwrap())
+                            .unwrap();
+                    assert_eq!(hello["params"]["token"], json!(current.token));
+                    write_frame(
+                        next.get_mut(),
+                        &response(hello["id"].as_str().unwrap(), json!({"protocol":1})),
+                    )
+                    .await
+                    .unwrap();
+                } else {
+                    // An unchanged discovery file means an impostor, which
+                    // must never be sent the token.
+                    let (stream, _) = listener.accept().await.unwrap();
+                    let mut stream = BufReader::new(stream);
+                    assert!(read_frame(&mut stream).await.unwrap().is_none());
+                }
+            });
+            let result =
+                tokio::time::timeout(Duration::from_secs(3), Client::connect(&profile, None))
+                    .await
+                    .unwrap();
+            match result {
+                Ok(_) => assert!(replaced, "an unexpected peer must not be accepted"),
+                Err(error) => {
+                    assert!(!replaced, "a replaced engine must be found: {error}");
+                    assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+                }
+            }
+            server.await.unwrap();
+        }
     }
 
     #[cfg(unix)]

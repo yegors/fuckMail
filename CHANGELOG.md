@@ -20,6 +20,10 @@ Notable changes to fuckMail. There are no tagged releases yet; everything is unr
 - The buttons under a conversation (Reply, Forward, Delay or Done) always show. In a long email they stay at the bottom of the window, and settle into place at the end.
 - **Reply all** is offered when the last message is your own and has others on Cc. It was missing, so Reply left out people you had just added. Reply also answers that last message now, not the one before it.
 - Security updates to the libraries that clean the HTML you write, build outgoing mail, and read web addresses and JSON.
+- fuckMail and `fm` no longer report an unexpected engine process when the engine was killed and a new one is just starting; they connect to the new one.
+- A link shows as clickable as soon as the pointer enters a message, not only once the pointer moves again.
+- An opened reply settles within its time limit on a slow computer too, instead of following the thread for much longer.
+- `scripts/dev.sh bootstrap` rebuilds its Python environment when the Python it was made with is gone.
 
 ## 2026-12-17
 

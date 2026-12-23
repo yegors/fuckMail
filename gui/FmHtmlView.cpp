@@ -752,6 +752,9 @@ void FmHtmlView::updateHover(const QPointF &point) {
     emit hoveredLinkChanged();
 }
 
+// The pointer's first event on the view is an enter, with no move after it
+// until the pointer or the scene moves again.
+void FmHtmlView::hoverEnterEvent(QHoverEvent *event) { updateHover(event->position()); }
 void FmHtmlView::hoverMoveEvent(QHoverEvent *event) { updateHover(event->position()); }
 void FmHtmlView::hoverLeaveEvent(QHoverEvent *) {
     if (!m_hoveredLink) return;

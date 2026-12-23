@@ -1,5 +1,15 @@
 # Quality, performance and release acceptance
 
+## D236 — native CI timing checks (Quality109)
+
+Platform29; no schema, fixture or protocol change.
+
+- `fm-engine` `a_killed_engines_discovery_is_gone_before_the_next_engine_listens`; `fm-ipc` `a_wrong_peer_is_retried_only_when_the_engine_was_replaced`; `gui-mail-navigation-cache` (`replacedEngine`): a client follows a replaced engine, and still refuses an unexpected process without sending the token.
+- `gui-html-view`: a link is published on the pointer's first event over it.
+- `SelfTestInput.h` `SettledItem`: the self-test clicks an item only after a frame has been drawn with it in the same place.
+- `gui-debug-console`: the panel opens and closes within 300 ms, not counting pauses of the whole process.
+- Release `rust-test-build`, `rust-workspace` and `gui-startup-recovery` share the `release-test` Cargo profile, so they build once.
+
 ## D235 — Reply all checks (Quality108)
 
 Core111, Mail UI172; no schema, fixture or protocol change.

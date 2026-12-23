@@ -61,6 +61,7 @@ qt_add_executable(fuckmail-gui WIN32 MACOSX_BUNDLE
     HatchItem.h
     GuiSelfTest.cpp
     GuiSelfTest.h
+    SelfTestInput.h
     GuiCalendarSelfTest.cpp
     GuiCalendarSelfTest.h
     GuiCompositionSelfTest.cpp

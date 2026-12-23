@@ -951,7 +951,10 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     }
     let hello_metadata = Arc::new(handshake_metadata(&mut store)?);
     // Listen before publishing discovery, so any client that reads
-    // `engine.json` finds a live endpoint and the matching token.
+    // `engine.json` finds a live endpoint and the matching token. The store is
+    // open, so a file still here belongs to an engine that was killed; it goes
+    // before this one listens, or its PID would be checked against this process.
+    fm_ipc::remove_stale_discovery(&profile)?;
     let endpoint = fm_ipc::endpoint(&profile)?;
     let mut listener = listen(&endpoint)?;
     let token = Arc::new(fm_ipc::random_token());
