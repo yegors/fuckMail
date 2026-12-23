@@ -168,8 +168,12 @@ enum Command {
     },
     /// Copy a verified retained attachment to a new file, or inspect its state.
     Attachment {
-        /// Attachment id, as listed by `mail read`.
+        /// Attachment id, as listed by `mail read`, or by `--read` for a file
+        /// inside an attached email.
         id: String,
+        /// Read an attached email: its headers, text and own attachments.
+        #[arg(long, conflicts_with = "output")]
+        read: bool,
         /// Copy the attachment to this new file; never overwrites an existing file.
         #[arg(long)]
         output: Option<PathBuf>,
@@ -591,6 +595,9 @@ enum Google {
     Attachment {
         /// Attachment id, as listed by `google thread`.
         id: String,
+        /// Read an attached email instead: its headers, text and own attachments.
+        #[arg(long)]
+        read: bool,
     },
     /// Gmail's message and conversation totals for Spam or Trash.
     BinCount {
@@ -2561,10 +2568,15 @@ async fn run(args: &Args) -> Result<(), Failure> {
                 .await?
         }
         Command::Google {
-            command: Google::Attachment { id },
+            command: Google::Attachment { id, read },
         } => {
+            let params = if *read {
+                json!({"id":id,"message":true})
+            } else {
+                json!({"id":id})
+            };
             client
-                .call("google_remote_attachment", scope, json!({"id":id}))
+                .call("google_remote_attachment", scope, params)
                 .await?
         }
         Command::Google {
@@ -3645,7 +3657,12 @@ async fn run(args: &Args) -> Result<(), Failure> {
                 .await?
         }
         // Attachments, links, the image proxy and raw protocol calls.
-        Command::Attachment { id, output } => {
+        Command::Attachment { id, read: true, .. } => {
+            client
+                .call("attached_message", scope, json!({"id":id}))
+                .await?
+        }
+        Command::Attachment { id, output, .. } => {
             let reply = client.call("attachment", scope, json!({"id":id})).await?;
             if let Some(output) = output {
                 copy_export(&reply, output)?;
@@ -4262,9 +4279,68 @@ fn write_reply(out: &mut impl Write, json: bool, reply: &Value) -> io::Result<()
             )?;
         }
         Ok(())
+    } else if result["body_text"].is_string() && result["attachments"].is_array() {
+        write_attached_message(out, result)
     } else {
         write_pretty(out, result)
     }
+}
+
+/// Prints an attached email. Its headers are only what the file says, so the
+/// sender is marked as unchecked.
+fn write_attached_message(out: &mut impl Write, email: &Value) -> io::Result<()> {
+    let line = |value: &Value| terminal_line(value.as_str().unwrap_or("")).into_owned();
+    writeln!(out, "{}\n", line(&email["subject"]))?;
+    writeln!(
+        out,
+        "{} <{}> · {} · attached email, sender not checked",
+        line(&email["sender_name"]),
+        line(&email["sender_email"]),
+        line(&email["sent_at"])
+    )?;
+    for row in email["metadata"].as_array().into_iter().flatten() {
+        let people: Vec<String> = row["people"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|person| match line(&person["name"]) {
+                name if name.is_empty() => line(&person["email"]),
+                name => format!("{name} <{}>", line(&person["email"])),
+            })
+            .collect();
+        if !people.is_empty() {
+            writeln!(out, "{}: {}", line(&row["label"]), people.join(", "))?;
+        }
+    }
+    if email["encrypted"] == true {
+        writeln!(
+            out,
+            "\nThis email is encrypted. Save it to open it elsewhere."
+        )?;
+    } else {
+        writeln!(
+            out,
+            "\n{}",
+            terminal_text(email["body_text"].as_str().unwrap_or(""))
+        )?;
+    }
+    if email["text_truncated"] == true {
+        writeln!(out, "[Text cut short. Save the attachment for all of it.]")?;
+    }
+    for file in email["attachments"].as_array().into_iter().flatten() {
+        writeln!(
+            out,
+            "Attachment: {} · {} · {} bytes · {}",
+            line(&file["name"]),
+            line(&file["mime_type"]),
+            file["size"],
+            line(&file["id"])
+        )?;
+    }
+    if email["attachments_truncated"] == true {
+        writeln!(out, "[More attachments than can be listed.]")?;
+    }
+    Ok(())
 }
 
 /// Pretty-prints JSON for people. serde escapes C0 controls in strings but
@@ -4905,6 +4981,27 @@ mod tests {
             text.contains("a\u{FFFD}8;;x\u{FFFD}\u{FFFD}b\u{FFFD}"),
             "{text:?}"
         );
+    }
+
+    #[test]
+    fn an_attached_email_prints_as_text_and_says_its_sender_is_unchecked() {
+        let text = human(&ok(json!({
+            "subject": "Plan\r\nforged", "sender_name": "Bank \u{202e}x",
+            "sender_email": "a@example.test", "sent_at": "2026-10-01",
+            "metadata": [{"label": "To", "people": [
+                {"name": "Bea", "email": "b@example.test"}, {"name": "", "email": "c@example.test"}]},
+                {"label": "Cc", "people": []}],
+            "encrypted": false, "body_text": "Hi\n\u{1b}[2J",
+            "text_truncated": false, "attachments_truncated": false,
+            "attachments": [{"id": "f1/0", "name": "a\u{1b}.pdf",
+                "mime_type": "application/pdf", "size": 3}],
+        })));
+        assert!(text.starts_with("Plan  forged\n"), "{text:?}");
+        assert!(text.contains("<a@example.test> · 2026-10-01 · attached email, sender not checked"));
+        assert!(text.contains("To: Bea <b@example.test>, c@example.test\n"));
+        assert!(!text.contains("Cc:"));
+        assert!(text.contains("Attachment: a\u{FFFD}.pdf · application/pdf · 3 bytes · f1/0"));
+        assert!(!text.contains(['\u{1b}', '\u{202e}']), "{text:?}");
     }
 
     #[test]

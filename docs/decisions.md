@@ -2863,3 +2863,20 @@ D236 closed only half of this one: with its fix in, `gui-calendar-search` still 
 
 - **Found.** The test waited for the sync answer on its way, but only after it had cleared the account's keychain hold. An answer written before that put the hold back, and an account on hold is rightly not woken. Forcing that order gives the exact Windows message every time. That the Windows runs hit this order is inferred.
 - **Changed.** The test waits for the answer before each change it makes to the sync state. No product change; no check or limit is loosened.
+
+## D238 — Attached emails open in the app (2026-12-23T21:54:57Z)
+
+The founder asked for attached emails to be viewable in the app, with a fitting interface, safely, and including attachments inside them.
+
+- **Found.** A `message/rfc822` part or `.eml` file could only be downloaded, since the open allowlist leaves `.eml` out. One without a name was listed as `attachment.bin`.
+- **Found, a crash.** mail-parser 0.11.9 parses attached emails as part of the outer one with no limit on plain nesting. About 100,000 levels, a 3 MB message, overflowed the engine's stack each time sync met it. A 1 MB message with 1,000 emails inside an encoded one took about 1 GB.
+- **Change, parser.** A vendored copy stops at four levels and doesn't parse inside encoded emails. What it stops at is an ordinary attachment with its own bytes. Upstream 1.0 records a nesting limit but needs a newer Rust and has another API.
+- **Change, reading.** Each email is parsed by itself when opened, up to eight inside one another. A file inside one has the id `<attachment id>/<index>…`, so open, save, preview and the CLI work on it as on any attachment. Nothing new is stored.
+- **A sheet over the reader,** not a message in the thread: it is a file, and must not look like mail that arrived. Emails inside it open in the same sheet, with a way back.
+- **Nothing vouches for it.** Whoever attached it could have written any sender, date or `Authentication-Results`. So there is no sender check, picture, invitation, unsubscribe, reply or "always load images"; the address is always shown whole, and one line says it can't be checked.
+- **Encrypted attached emails stay sealed.** Decrypting them would add a second path for keys for a rare case. They can be downloaded.
+- **Same guards as other mail.** The HTML sanitizer, images only as the engine's re-encoded PNGs, the link card and blocklist, and the open allowlist. Files that came out of an encrypted message stay in the `decrypted` folder.
+- **Considered and not done.** Opening `.eml` files from disk, making fuckMail the system's `.eml` app, importing an attached email into the mailbox, and Outlook's `.msg`.
+- **Not changed.** A 35 MB message of 4.4 million tiny parts still takes about 800 MB to parse; it has nothing to do with nesting.
+
+Core112, Mail UI173, CLI71, Gmail49, Quality110. One added method and optional parameters; no schema, fixture or protocol version change.

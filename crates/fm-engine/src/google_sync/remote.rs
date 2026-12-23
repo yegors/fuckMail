@@ -197,24 +197,28 @@ pub(crate) async fn thread(ctx: &SyncContext, params: Value) -> Result<Value> {
 /// With `preview: true` an image instead gains `preview_path`, `width` and
 /// `height`, a PNG the engine decoded and re-encoded, or `preview_error`, as
 /// a stored attachment's preview does.
+///
+/// With `message: true` an attached email is described instead, as
+/// `attached_message` describes a stored one, but as text only: like the rest
+/// of a remote thread, it has no HTML view.
 pub(crate) async fn attachment(ctx: &SyncContext, params: Value) -> Result<Value> {
-    let fields = object(&params, &["id", "preview"])?;
-    let preview = match fields.get("preview") {
-        None => false,
-        Some(Value::Bool(preview)) => *preview,
-        Some(_) => return Err(failure("invalid_request", "preview must be true or false")),
+    let fields = object(&params, &["id", "preview", "message"])?;
+    let flag = |key: &str| match fields.get(key) {
+        None => Ok(false),
+        Some(Value::Bool(value)) => Ok(*value),
+        Some(_) => Err(failure(
+            "invalid_request",
+            "preview and message must be true or false",
+        )),
     };
+    let (preview, as_message) = (flag("preview")?, flag("message")?);
     let full = fields
         .get("id")
         .and_then(Value::as_str)
         .filter(|id| id.len() <= 300)
         .ok_or_else(|| failure("invalid_request", "Name a remote attachment"))?
         .to_owned();
-    let (message, index) = full
-        .strip_prefix(ATTACHMENT_PREFIX)
-        .and_then(|rest| rest.rsplit_once(':'))
-        .and_then(|(message, index)| Some((message.to_owned(), index.parse::<usize>().ok()?)))
-        .filter(|(message, _)| valid_provider_id(message))
+    let (message, index, inside) = attachment_place(&full)
         .ok_or_else(|| failure("invalid_request", "Name a remote attachment"))?;
     require_mail_read(ctx).await?;
     let (content, permit) = raw(ctx, &message)
@@ -224,22 +228,17 @@ pub(crate) async fn attachment(ctx: &SyncContext, params: Value) -> Result<Value
     let account = ctx.account.as_str().to_owned();
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        let parsed = mail_parser::MessageParser::default()
-            .parse(&content.source_mime)
-            .ok_or_else(|| failure("invalid_google_response", "This message could not be read"))?;
-        use mail_parser::MimeHeaders;
-        let part = parsed
-            .attachments()
-            .nth(index)
-            .ok_or_else(|| failure("not_found", "This attachment is not in the message"))?;
-        let name = part
-            .attachment_name()
-            .unwrap_or("attachment.bin")
-            .to_owned();
-        let bytes = part.contents();
+        let file = attached_file(&content.source_mime, index, &inside)?;
+        let (name, mime_type, bytes) = (file.name, file.mime_type, &file.bytes[..]);
+        if as_message {
+            let mut reply =
+                fm_core::attached_message::describe(&account, &full, &name, &mime_type, bytes)?;
+            reply["has_html"] = false.into();
+            return Ok(reply);
+        }
         if preview {
             let mut reply = json!({"account": account, "id": full, "name": name,
-                "mime_type": mime_type(part), "size": bytes.len()});
+                "mime_type": mime_type, "size": bytes.len()});
             let key = fm_core::view_cache::key(&["remote-attachment-preview", &full]);
             let shown = match cache.cached_image(&account, &key) {
                 Some(hit) => Some(hit),
@@ -267,7 +266,7 @@ pub(crate) async fn attachment(ctx: &SyncContext, params: Value) -> Result<Value
             "account": account,
             "id": full,
             "name": name,
-            "mime_type": mime_type(part),
+            "mime_type": mime_type,
             "size": bytes.len(),
             "sha256": sha256,
             "path": path.to_string_lossy(),
@@ -450,7 +449,6 @@ fn project(content: &fm_google::sync::MessageContent, newest: bool) -> Option<Va
         })
         .unwrap_or_default();
     let text = fm_mail::extract_parsed_incoming_contribution(&parsed).unwrap_or_default();
-    use mail_parser::MimeHeaders;
     // Images the HTML shows (cid:) are part of the body, not attachments.
     let inline = fm_mail::html_view::inline_content_ids(&parsed);
     let attachments: Vec<Value> = parsed
@@ -463,8 +461,8 @@ fn project(content: &fm_google::sync::MessageContent, newest: bool) -> Option<Va
         .map(|(index, part)| {
             json!({
                 "id": format!("{ATTACHMENT_PREFIX}{}:{index}", content.id),
-                "name": part.attachment_name().unwrap_or("attachment.bin"),
-                "mime_type": mime_type(part),
+                "name": fm_mail::attached::name(part),
+                "mime_type": fm_mail::attached::mime_type(part),
                 "size": part.contents().len(),
                 "state": "remote",
             })
@@ -557,17 +555,29 @@ fn gmail_query(query: &str, folder: &str) -> Option<(String, bool)> {
     Some((q, folder == "trash"))
 }
 
-fn mime_type(part: &mail_parser::MessagePart<'_>) -> String {
-    use mail_parser::MimeHeaders;
-    part.content_type()
-        .map(|ct| {
-            format!(
-                "{}/{}",
-                ct.c_type,
-                ct.c_subtype.as_deref().unwrap_or("octet-stream")
-            )
-        })
-        .unwrap_or_else(|| "application/octet-stream".into())
+/// The message, attachment and way down inside it that a `remote-att:` id
+/// names.
+fn attachment_place(id: &str) -> Option<(String, usize, Vec<usize>)> {
+    let (outer, inside) = fm_mail::attached::split_id(id);
+    let (message, index) = outer.strip_prefix(ATTACHMENT_PREFIX)?.rsplit_once(':')?;
+    valid_provider_id(message).then_some(())?;
+    Some((message.to_owned(), index.parse().ok()?, inside))
+}
+
+/// Attachment `index` of the message in `source`, or the file `inside` it.
+fn attached_file(
+    source: &[u8],
+    index: usize,
+    inside: &[usize],
+) -> Result<fm_mail::attached::AttachedFile> {
+    let parsed = mail_parser::MessageParser::default()
+        .parse(source)
+        .ok_or_else(|| failure("invalid_google_response", "This message could not be read"))?;
+    let part = parsed
+        .attachments()
+        .nth(index)
+        .ok_or_else(|| failure("not_found", "This attachment is not in the message"))?;
+    fm_core::attached_message::inside(fm_mail::attached::take(part), inside)
 }
 
 fn rfc3339(ms: i64) -> Option<String> {
@@ -712,6 +722,35 @@ mod tests {
         assert_eq!(message["attachments"][0]["id"], "remote-att:18c2:0");
         assert_eq!(message["attachments"][0]["name"], "a.pdf");
         assert!(message["text"].as_str().unwrap().contains("See you."));
+    }
+
+    #[test]
+    fn files_inside_a_remote_attached_email_are_found_by_id() {
+        let source = b"Subject: Outer\r\nContent-Type: multipart/mixed; boundary=o\r\n\r\n--o\r\nContent-Type: text/plain\r\n\r\nHi\r\n--o\r\nContent-Type: message/rfc822\r\n\r\nFrom: a@x.test\r\nSubject: Inner\r\nContent-Type: multipart/mixed; boundary=i\r\n\r\n--i\r\nContent-Type: text/plain\r\n\r\nHello\r\n--i\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename=a.pdf\r\n\r\n%PDF\r\n--i--\r\n\r\n--o--\r\n";
+        let (message, index, inside) = attachment_place("remote-att:18c2:0/0").unwrap();
+        assert_eq!(
+            (message.as_str(), index, &inside[..]),
+            ("18c2", 0, &[0][..])
+        );
+        let email = attached_file(source, index, &[]).unwrap();
+        assert_eq!(email.name, "Inner.eml");
+        let file = attached_file(source, index, &inside).unwrap();
+        assert_eq!(
+            (file.name.as_str(), file.bytes.trim_ascii_end()),
+            ("a.pdf", &b"%PDF"[..])
+        );
+        let code = |index, inside: &[usize]| {
+            attached_file(source, index, inside)
+                .map(|file| file.name)
+                .unwrap_err()
+                .code
+        };
+        assert_eq!(code(4, &[]), "not_found");
+        assert_eq!(code(0, &[7]), "not_found");
+        assert_eq!(code(0, &[0, 0]), "not_an_email");
+        for id in ["remote-att:18c2", "remote-att:../x:0", "att:18c2:0"] {
+            assert!(attachment_place(id).is_none(), "{id}");
+        }
     }
 
     #[test]

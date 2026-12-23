@@ -48,7 +48,7 @@ class Service : public QObject {
 public:
     QString red, blue;
     bool proxyDown = false, plainOnly = false;
-    QStringList allowed, cancelled, requests;
+    QStringList allowed, cancelled, requests, attachedLoads;
     // Held results, with the images loaded since, as HtmlContent keeps them.
     QHash<QString, QVariantMap> results;
     QVariantMap savedProxy, proxyValue{{"enabled", false}, {"host", ""}, {"port", 443}, {"username", ""}, {"password_saved", false}};
@@ -57,7 +57,8 @@ public:
     int revision() const { return rev; }
     QVariantMap proxy() const { return proxyValue; }
     QVariantMap imageCache() const { return {{"bytes", 1024 * 1024}, {"limit", 256 * 1024 * 1024}}; }
-    Q_INVOKABLE QString load(const QString &, const QString &id, const QString &version, bool quotes = false) {
+    Q_INVOKABLE QString load(const QString &, const QString &id, const QString &version, bool quotes = false, bool attached = false) {
+        if (attached) attachedLoads.append(id);
         const auto ticket = QString("html-%1").arg(++serial);
         QTimer::singleShot(0, this, [this, ticket, id, version, quotes] {
             QVariantMap result{{"id", id}, {"source_version", version}, {"has_html", !plainOnly}, {"too_large", false}};
@@ -81,10 +82,10 @@ public:
         });
         return ticket;
     }
-    Q_INVOKABLE QVariantMap cached(const QString &, const QString &id, const QString &version, bool quotes = false) const { return results.value(id + "/" + version + (quotes ? "/quotes" : "")); }
-    Q_INVOKABLE QString loadImage(const QString &, const QString &id, const QString &version, int resource, bool cachedOnly, bool quotes = false) {
+    Q_INVOKABLE QVariantMap cached(const QString &, const QString &id, const QString &version, bool quotes = false, bool = false) const { return results.value(id + "/" + version + (quotes ? "/quotes" : "")); }
+    Q_INVOKABLE QString loadImage(const QString &, const QString &id, const QString &version, int resource, bool cachedOnly, bool quotes = false, bool attached = false) {
         const auto ticket = QString("image-%1").arg(++serial);
-        requests.append(QString("%1:%2%3%4").arg(id).arg(resource).arg(cachedOnly ? "?" : "").arg(quotes ? "q" : ""));
+        requests.append(QString("%1:%2%3%4").arg(id).arg(resource).arg(cachedOnly ? "?" : "").arg(QString(quotes ? "q" : "") + (attached ? "a" : "")));
         QTimer::singleShot(0, this, [this, ticket, resource, key = id + "/" + version + (quotes ? "/quotes" : "")] {
             if (resource == 1 && proxyDown) { emit imageReady(ticket, {{"state", "proxy_unavailable"}, {"reason", "proxy:connect"}}, true); return; }
             const QVariantMap image{{"path", resource == 2 ? red : blue}, {"width", 40}, {"height", 40}};
@@ -477,6 +478,16 @@ ApplicationWindow {
     body()->setProperty("addedPhrases", QStringList{});
     body()->setProperty("quotes", false);
     check(await([&] { return ready() && !view()->property("text").toString().contains("Quoted answer"); }), "hiding it again shows the reader's view");
+
+    // An attached email's view and images are asked for as such, by its
+    // attachment id, and its remote images wait even with every sender allowed.
+    body()->setProperty("quotes", true); body()->setProperty("attached", true);
+    service.allowed.append("acct/");
+    body()->setProperty("message", QVariantMap{{"id", "file/2"}, {"source_available", true}, {"source_version", "hash"}});
+    check(await([&] { return service.attachedLoads.contains("file/2") && ready(); }), "an attached email's HTML loads by its attachment id");
+    check(await([&] { return service.requests.contains("file/2:2qa"); }), "its inline image is asked for in the same view");
+    check(!service.requests.contains("file/2:1qa") && body()->property("hiddenCount").toInt() == 1, "its remote image waits for Load images");
+    service.allowed.removeAll("acct/");
 
     // Plain-only results ask the reader for Text.
     service.plainOnly = true;

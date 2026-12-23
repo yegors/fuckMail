@@ -85,6 +85,10 @@ fuckMail has no servers of its own and sends no telemetry. The engine connects t
   Windows device names. Attachment previews are images the engine decoded and
   re-encoded. Videos decode only when you press Play, and only MP4, QuickTime, Matroska
   and WebM files, checked by their first bytes, reach the in-app player.
+- An email attached to another is a file anyone could have written. The app shows it without
+  a sender check, says so, and offers no reply, invitation or unsubscribe for it. It passes
+  the same sanitizer and link checks, never loads remote images by itself, and stays sealed
+  if encrypted. Emails are parsed at most four deep at once and opened at most eight deep.
 - A warning shows on received mail when Gmail's SPF, DKIM or DMARC checks fail or the
   sender's name or domain looks disguised. Only Gmail's own topmost
   `Authentication-Results` header is trusted; quoted values in it can't add results,

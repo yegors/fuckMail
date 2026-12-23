@@ -2,10 +2,12 @@
 //! MIME construction for human-written mail, and the display transforms for
 //! received HTML ([`html_view`]), images ([`image_view`]), previews
 //! ([`preview`]), unsubscribe options ([`unsubscribe`]) and Gmail's sender
-//! verdicts ([`sender_check`]).
+//! verdicts ([`sender_check`]), and the emails attached to emails
+//! ([`attached`]).
 //!
 //! Everything here is a pure transform: no network, file reads, database or
 //! model calls.
+pub mod attached;
 mod html_cost;
 mod html_text;
 pub mod html_view;

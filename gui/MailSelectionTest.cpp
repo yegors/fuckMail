@@ -56,6 +56,8 @@ class MailSelectionTest {
         QJsonObject lastQuery;
         QList<QJsonObject> assistStarts;
         QHash<QString,QJsonObject> attachments;
+        // Emails attached to messages, by attachment id; any other is refused.
+        QHash<QString,QJsonObject> attachedEmails;
         QList<QJsonObject> remoteSearches;
         QList<QJsonObject> unsubscribeMails;
         bool refuseOneClick = false;
@@ -216,6 +218,11 @@ class MailSelectionTest {
                         result.remove("path"); result.remove("sha256");
                     }
                     else if (method == "attachment") result = attachments.value(request["params"].toObject()["id"].toString());
+                    else if (method == "attached_message") {
+                        const auto id = request["params"].toObject()["id"].toString();
+                        if (!attachedEmails.contains(id)) { peer->write(QJsonDocument(QJsonObject{{"version",1},{"id",request["id"]},{"ok",false},{"error",QJsonObject{{"code","not_an_email"},{"message","This file can't be read as an email. You can still download it."}}}}).toJson(QJsonDocument::Compact)+'\n'); return true; }
+                        result = attachedEmails.value(id);
+                    }
                     else if (method == "pgp_key_import") {
                         const auto params = request["params"].toObject(); keyImports.append(params);
                         result = params["preview"].toBool() ? keyPreview : QJsonObject{{"added",QJsonArray{keyPreview["keys"].toArray().first().toObject()["fingerprint"]}},{"updated",QJsonArray{}},{"revoked",QJsonArray{}}};
@@ -1068,6 +1075,68 @@ class MailSelectionTest {
         QMouseEvent up(QEvent::MouseButtonRelease,p,window->mapToGlobal(p.toPoint()),button,Qt::NoButton,modifiers);
         QCoreApplication::sendEvent(window,&up);
     }
+    // An attached email's card opens it in the app: its text, unchecked sender,
+    // files and the emails inside it, each with a way back.
+    static void attachedEmailOpens(Harness &h,QQuickWindow *window,QQuickItem *mail) {
+        const auto email=[](const QString &id,const QString &subject,const QJsonArray &files) {
+            return QJsonObject{{"account","personal"},{"id",id},{"name",subject+".eml"},{"size",2048},{"source_version",QString(64,'c')},{"subject",subject},
+                {"sender_name","Your Bank"},{"sender_email","bank@example.test"},{"sent_at","2026-09-10T10:00:00Z"},{"encrypted",id.endsWith("/2")},{"has_html",false},
+                {"metadata",QJsonArray{QJsonObject{{"label","To"},{"people",QJsonArray{QJsonObject{{"name","Ann"},{"email","ann@example.test"}}}}},QJsonObject{{"label","Cc"},{"people",QJsonArray{}}}}},
+                {"body_text",id.endsWith("/2") ? "" : "Text of "+subject+"\n\n> An earlier line"},{"text_truncated",false},{"attachments",files},{"attachments_truncated",false}};
+        };
+        const auto file=[](const QString &id,const QString &name,const QString &type) { return QJsonObject{{"id",id},{"name",name},{"mime_type",type},{"size",2048},{"state","available"}}; };
+        h.attachedEmails["eml"]=email("eml","Outer file",{file("eml/0","terms.pdf","application/pdf"),file("eml/1","Deeper.eml","message/rfc822"),file("eml/2","Sealed.eml","message/rfc822")});
+        h.attachedEmails["eml/1"]=email("eml/1","Deeper",{});
+        h.attachedEmails["eml/2"]=email("eml/2","Sealed",{});
+        const QVariantList files{file("eml","attachment.bin","message/rfc822").toVariantMap(),file("bad","broken.EML","application/octet-stream").toVariantMap()};
+        h.backend.m_conversation={{"id","a"},{"subject","Forwarded"},{"revision",3},{"messages",QVariantList{QVariantMap{{"id","forwarded"},{"sender_name","Sender"},{"sender_email","sender@example.test"},
+            {"sent_at","2026-09-14T10:00:00Z"},{"text","See attached."},{"sent",false},{"attachments",files}}}}}; emit h.backend.conversationChanged();
+        await([&]{auto *item=find(window->contentItem(),"attachmentEmail_eml");return item && item->isVisible();},"an attached email shows an email card");
+        require(find(window->contentItem(),"attachment_eml")->property("displayName")=="Attached email.eml","an email with no name of its own is called one");
+        require(find(window->contentItem(),"attachmentEmail_bad")->isVisible(),"a file named .eml shows an email card");
+        auto *viewer=window->findChild<QObject *>("attachedEmailViewer"); require(viewer,"attached email viewer");
+        const auto within=[&](const char *name) { return find(viewer->property("contentItem").value<QQuickItem *>(),name); };
+        const auto shown=[&](const char *name) { auto *item=within(name); return item && item->isVisible() ? item : nullptr; };
+        const auto text=[&](const char *name) { auto *item=shown(name); return item ? item->property("text").toString() : QString(); };
+        const auto subject=[&](const QString &value) { return [&,value]{ return text("attachedEmailSubject")==value; }; };
+        const auto press=[&](int key) { QKeyEvent event(QEvent::KeyPress,key,Qt::NoModifier); QCoreApplication::sendEvent(window,&event); };
+        const auto settle=[&](int ms) { QElapsedTimer t; t.start(); while(t.elapsed()<ms) QCoreApplication::processEvents(QEventLoop::AllEvents,5); };
+        const auto openedFiles=h.methods.count("attachment");
+        settle(200);
+        click(window,find(window->contentItem(),"attachmentPreview_eml"),Qt::LeftButton);
+        await(subject("Outer file"),"the attached email opens");
+        require(mail->property("popupOpen").toBool(),"the open email blocks the reader's shortcuts");
+        require(h.methods.count("attachment")==openedFiles,"it is read, not handed to another app");
+        require(text("attachedEmailSender")=="Your Bank <bank@example.test>","the sender's full address shows beside the name");
+        require(shown("attachedEmailNotice"),"it says the sender and date can't be checked");
+        require(text("attachedEmailFrom").contains("Forwarded"),"it names the message it came from");
+        require(!shown("attachedEmailBack"),"the first email has nothing to go back to");
+        await([&]{return text("attachedEmailBody_0").contains("Text of Outer file");},"its text shows");
+        require(text("attachedEmailFiles")=="3 ATTACHMENTS","its files are listed");
+        settle(250);
+        const auto capture=qEnvironmentVariable("FM_ATTACHED_EMAIL_CAPTURE");
+        if(!capture.isEmpty()) require(window->grabWindow().save(capture),"attached email capture");
+        const auto tileOpen=[&](const char *name) { auto *tile=within(name); require(tile,"a card in the attached email"); QMetaObject::invokeMethod(tile,"open"); };
+        tileOpen("attachment_eml/1");
+        await(subject("Deeper"),"an email inside it opens in the same place");
+        require(shown("attachedEmailBack") && text("attachedEmailFrom").contains("Outer file"),"with a way back to the one around it");
+        press(Qt::Key_Escape);
+        await(subject("Outer file"),"Esc goes back one email");
+        tileOpen("attachment_eml/2");
+        await(subject("Sealed"),"an encrypted email opens");
+        require(shown("attachedEmailEncrypted") && !shown("attachedEmailBody_0"),"and says it is not decrypted here");
+        click(window,shown("attachedEmailBack"),Qt::LeftButton);
+        await(subject("Outer file"),"Back returns from it");
+        press(Qt::Key_Escape);
+        await([&]{return !viewer->property("visible").toBool();},"Esc on the first email closes it");
+        click(window,find(window->contentItem(),"attachmentPreview_bad"),Qt::LeftButton);
+        await([&]{return text("attachedEmailStatus").contains("can't be read as an email");},"a file that is no email says so");
+        require(shown("attachedEmailSaveInstead") && !shown("attachedEmailSubject"),"and offers to download it instead");
+        require(h.backend.actionToast().value("text").toString().isEmpty() || !h.backend.actionToast().value("text").toString().contains("email"),"the refusal shows once, in the viewer");
+        h.backend.m_account="other"; emit h.backend.accountChanged();
+        await([&]{return !viewer->property("visible").toBool();},"switching accounts closes it");
+        h.backend.m_account="personal"; emit h.backend.accountChanged();
+    }
     static void controls() {
         Harness h;
         QTemporaryDir copy; copyModule(copy);
@@ -1643,6 +1712,7 @@ class MailSelectionTest {
             require(reader->property("contentY").toDouble()==0,"nothing scrolled the reader");
             mail->setProperty("expandedMembers",QVariantMap{});
         }
+        attachedEmailOpens(h,window,mail);
         {
             // A video card decodes nothing until it is opened: it shows a play
             // badge, and no player exists for it.

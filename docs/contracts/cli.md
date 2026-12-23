@@ -1,5 +1,12 @@
 # CLI and external agent interface
 
+## D238 — read an attached email (CLI71)
+
+- `fm --account ID attachment ATTACHMENT_ID --read` calls `attached_message` (Core112); it can't be combined with `--output`. `fm --account ID google attachment ID --read` does the same for a server-only message.
+- The text output says "attached email, sender not checked" and lists each file's id, which either command takes in turn.
+
+Consumers: Core112, Gmail49.
+
 ## D230 — reply quote format (CLI70)
 
 - `fm draft create --mode reply|reply_all --quote-format html|text` passes `quote_format` (Core110). Without it a reply quotes the original's text.

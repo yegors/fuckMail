@@ -76,17 +76,17 @@ void HtmlContent::call(const QString &account, const QString &method, const QJso
 
 namespace {
 // One held HTML view: a message version, with or without its quoted history,
-// and decrypted once the person chose to decrypt it.
-QString htmlKey(const QString &account, const QString &id, const QString &sourceVersion, bool quotes, bool decrypt) {
+// and decrypted once the person chose to decrypt it; or an attached email's.
+QString htmlKey(const QString &account, const QString &id, const QString &sourceVersion, bool quotes, bool decrypt, bool attached) {
     return account + '/' + id + '/' + sourceVersion + (quotes ? QStringLiteral("/quotes") : QString())
-        + (decrypt ? QStringLiteral("/decrypted") : QString());
+        + (decrypt ? QStringLiteral("/decrypted") : QString()) + (attached ? QStringLiteral("/attached") : QString());
 }
 }
 
-QString HtmlContent::load(const QString &account, const QString &id, const QString &sourceVersion, bool quotes) {
+QString HtmlContent::load(const QString &account, const QString &id, const QString &sourceVersion, bool quotes, bool attached) {
     const auto ticket = QStringLiteral("html-%1").arg(++m_serial);
-    const bool decrypt = m_backend->isUnsealed(account, id);
-    const auto key = htmlKey(account, id, sourceVersion, quotes, decrypt);
+    const bool decrypt = !attached && m_backend->isUnsealed(account, id);
+    const auto key = htmlKey(account, id, sourceVersion, quotes, decrypt, attached);
     if (const auto cached = m_htmlCache.constFind(key); cached != m_htmlCache.cend()) {
         m_htmlOrder.removeOne(key); m_htmlOrder.append(key);
         QMetaObject::invokeMethod(this, [this, ticket, result = *cached] { emit htmlReady(ticket, result, true); }, Qt::QueuedConnection);
@@ -95,6 +95,7 @@ QString HtmlContent::load(const QString &account, const QString &id, const QStri
     QJsonObject params{{"id", id}, {"source_version", sourceVersion}};
     if (quotes) params["quotes"] = true;
     if (decrypt) params["decrypt"] = true;
+    if (attached) params["attached"] = true;
     call(account, "message_html", params, [this, ticket, key](const QJsonObject &result, bool ok) {
         const auto value = result.toVariantMap();
         if (ok) {
@@ -106,16 +107,16 @@ QString HtmlContent::load(const QString &account, const QString &id, const QStri
     return ticket;
 }
 
-QVariantMap HtmlContent::cached(const QString &account, const QString &id, const QString &sourceVersion, bool quotes) {
-    const auto key = htmlKey(account, id, sourceVersion, quotes, m_backend->isUnsealed(account, id));
+QVariantMap HtmlContent::cached(const QString &account, const QString &id, const QString &sourceVersion, bool quotes, bool attached) {
+    const auto key = htmlKey(account, id, sourceVersion, quotes, !attached && m_backend->isUnsealed(account, id), attached);
     const auto hit = m_htmlCache.constFind(key);
     if (hit == m_htmlCache.cend()) return {};
     m_htmlOrder.removeOne(key); m_htmlOrder.append(key);
     return *hit;
 }
 
-QString HtmlContent::loadImage(const QString &account, const QString &id, const QString &sourceVersion, int resource, bool cachedOnly, bool quotes) {
-    ImageJob job{QStringLiteral("image-%1").arg(++m_serial), account, id, sourceVersion, resource, cachedOnly, quotes};
+QString HtmlContent::loadImage(const QString &account, const QString &id, const QString &sourceVersion, int resource, bool cachedOnly, bool quotes, bool attached) {
+    ImageJob job{QStringLiteral("image-%1").arg(++m_serial), account, id, sourceVersion, resource, cachedOnly, quotes, attached};
     m_images.enqueue(job);
     QMetaObject::invokeMethod(this, &HtmlContent::pumpImages, Qt::QueuedConnection);
     return job.ticket;
@@ -131,6 +132,7 @@ void HtmlContent::pumpImages() {
         QJsonObject params{{"id", job.id}, {"source_version", job.version}, {"resource", job.resource}};
         if (job.cachedOnly) params["cached_only"] = true;
         if (job.quotes) params["quotes"] = true;
+        if (job.attached) params["attached"] = true;
         auto operation = new GoogleOperation(job.account, {}, this);
         m_running.insert(job.ticket, {operation, job});
         operation->start(m_backend->m_profile, m_backend->m_enginePid, "message_image", params, [this, ticket = job.ticket](auto result, bool ok) {
@@ -139,7 +141,7 @@ void HtmlContent::pumpImages() {
             const auto value = result.toVariantMap();
             // Reopening from the GUI cache shows what already loaded.
             const auto &job = running.second;
-            const auto key = htmlKey(job.account, job.id, job.version, job.quotes, m_backend->isUnsealed(job.account, job.id));
+            const auto key = htmlKey(job.account, job.id, job.version, job.quotes, !job.attached && m_backend->isUnsealed(job.account, job.id), job.attached);
             if (ok && value.value("state") == "ready" && m_htmlCache.contains(key)) {
                 auto cached = m_htmlCache.value(key);
                 auto resources = cached.value("resources").toList();

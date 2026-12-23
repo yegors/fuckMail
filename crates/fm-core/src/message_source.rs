@@ -57,7 +57,7 @@ fn bounded(value: &str) -> (String, bool) {
     bounded_at(value, 256 * 1024)
 }
 
-fn bounded_at(value: &str, limit: usize) -> (String, bool) {
+pub(crate) fn bounded_at(value: &str, limit: usize) -> (String, bool) {
     let mut end = value.len().min(limit);
     while !value.is_char_boundary(end) {
         end -= 1;
@@ -94,27 +94,7 @@ pub fn read(plan: ReadPlan, cancel: &CancellationToken) -> Result<Value> {
                 "The retained message cannot be parsed",
             )
         })?;
-    let addresses = |label: &str, value: Option<&mail_parser::Address<'_>>| -> Value {
-        let people: Vec<Value> = value
-            .map(|value| {
-                value
-                    .iter()
-                    .take(50)
-                    .filter_map(|a| {
-                        a.address()
-                            .map(|email| json!({"name":bounded_at(a.name().unwrap_or(""),320).0,"email":bounded_at(email,320).0}))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        json!({"label":label,"people":people})
-    };
-    let metadata = [
-        addresses("To", parsed.to()),
-        addresses("Cc", parsed.cc()),
-        addresses("Bcc", parsed.bcc()),
-        addresses("Reply to", parsed.reply_to()),
-    ];
+    let metadata = address_rows(&parsed);
     // mail-parser lists a plain part in html_body for plain-only mail and
     // body_html() then synthesizes HTML; expose only an actual HTML part.
     let html = fm_mail::html_view::html_part(&parsed);
@@ -163,6 +143,32 @@ pub fn read(plan: ReadPlan, cancel: &CancellationToken) -> Result<Value> {
     Ok(result)
 }
 
+/// A message's To, Cc, Bcc and Reply-To as readers show them: `{label,
+/// people: [{name, email}]}`, at most 50 people each.
+pub(crate) fn address_rows(parsed: &mail_parser::Message<'_>) -> [Value; 4] {
+    let addresses = |label: &str, value: Option<&mail_parser::Address<'_>>| -> Value {
+        let people: Vec<Value> = value
+            .map(|value| {
+                value
+                    .iter()
+                    .take(50)
+                    .filter_map(|a| {
+                        a.address()
+                            .map(|email| json!({"name":bounded_at(a.name().unwrap_or(""),320).0,"email":bounded_at(email,320).0}))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        json!({"label":label,"people":people})
+    };
+    [
+        addresses("To", parsed.to()),
+        addresses("Cc", parsed.cc()),
+        addresses("Bcc", parsed.bcc()),
+        addresses("Reply to", parsed.reply_to()),
+    ]
+}
+
 /// Gmail's verdicts on a received message's sender, as readers show them:
 /// `checked`, `verified`, `spf`, `dkim`, `dmarc`, `from_domain` and
 /// `warnings`, each `{code, text}`.
@@ -178,7 +184,8 @@ pub fn sender_check(parsed: &mail_parser::Message<'_>) -> Value {
         "from_domain":bounded_at(&sender.from_domain, 255).0,"warnings":warnings})
 }
 
-fn fit_reply(result: &mut Value) -> Result<()> {
+/// Halves the longest body until the reply fits one IPC frame.
+pub(crate) fn fit_reply(result: &mut Value) -> Result<()> {
     // JSON escaping can enlarge even bounded UTF-8. Leave room for the IPC envelope.
     const PARTS: [(&str, &str); 4] = [
         ("raw", "raw_truncated"),

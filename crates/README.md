@@ -12,7 +12,7 @@ client that speaks the same protocol to the same engine.
 | `fm-ipc` | Local transport: JSON frames over a per-user Unix socket or named pipe, engine discovery and on-demand launch. |
 | `fm-google` | Google OAuth sign-in and token refresh, the Gmail API client, quota scheduling and OS keychain storage. |
 | `fm-calendar` | Google Calendar event model: normalization, recurrence, permission-filtered projection, write requests and the Calendar API client. Vendors a patched `rrule`. |
-| `fm-mail` | MIME parsing and construction, plain-text extraction, and sanitized HTML and image views. Pure transforms. |
+| `fm-mail` | MIME parsing and construction, plain-text extraction, sanitized HTML and image views, and emails attached to emails. Pure transforms. Vendors a patched `mail-parser`, used by every crate. |
 | `fm-assist` | Optional local-model settings, prompts, request bodies and reply validation. |
 | `fm-pgp` | OpenPGP on rpgp: keys and their validity rules, sealing secret keys at rest, export, and PGP/MIME signing, encryption, decryption and verification. Pure transforms. |
 

@@ -13,8 +13,10 @@ executables (`fuckMail.app/Contents/Resources/licenses` on macOS).
 | Gumbo HTML parser (part of litehtml) | HTML parsing inside litehtml | Apache-2.0 | [gui/third_party/litehtml/src/gumbo/LICENSE](gui/third_party/litehtml/src/gumbo/LICENSE) | `LICENSE-gumbo.txt` |
 | [Geist and Geist Mono](https://github.com/vercel/geist-font) fonts | UI and fixed-pitch typefaces | SIL Open Font License 1.1 | [gui/fonts/LICENSE-Geist.txt](gui/fonts/LICENSE-Geist.txt) | `LICENSE-Geist.txt` |
 | [rrule](https://github.com/fmeringdal/rust-rrule) 0.14.0 (vendored, locally modified) | Calendar recurrence expansion | MIT (upstream is MIT OR Apache-2.0) | [crates/fm-calendar/vendor/rrule/LICENSE-MIT](crates/fm-calendar/vendor/rrule/LICENSE-MIT) | `THIRD-PARTY-RUST.txt` |
+| [mail-parser](https://github.com/stalwartlabs/mail-parser) 0.11.9 (vendored, locally modified) | Parsing mail | MIT (upstream is Apache-2.0 OR MIT) | [crates/fm-mail/vendor/mail-parser/LICENSE-MIT](crates/fm-mail/vendor/mail-parser/LICENSE-MIT) | `THIRD-PARTY-RUST.txt` |
 
-Local modifications are described in [gui/third_party/litehtml/VENDORED.md](gui/third_party/litehtml/VENDORED.md)
+Local modifications are described in [gui/third_party/litehtml/VENDORED.md](gui/third_party/litehtml/VENDORED.md),
+[crates/fm-mail/vendor/mail-parser/FUCKMAIL-PATCH.md](crates/fm-mail/vendor/mail-parser/FUCKMAIL-PATCH.md)
 and [crates/fm-calendar/vendor/rrule/FUCKMAIL-PATCH.md](crates/fm-calendar/vendor/rrule/FUCKMAIL-PATCH.md).
 
 ## Rust crates

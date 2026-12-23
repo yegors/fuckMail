@@ -91,6 +91,8 @@ HTML mail is rebuilt by the engine's sanitizer, which removes scripts and tracke
 
 Attachments appear as tiles under each message. Images and videos open in a viewer (`←`/`→` to move, `Space` to play, `M` to mute). Other files open in their default app. **Download** saves a copy to your Downloads folder.
 
+**Attached emails** (`.eml` files and forwarded originals) open over the message, with their own text, HTML and attachments. An email attached to that one opens the same way; `Esc` goes back. Anyone can write an attached email, so the app can't check its sender or date and says so. Its remote images wait for **Load images** each time, and an encrypted one can only be downloaded.
+
 ### Writing
 
 Press `N` for a new message, `R` to reply, `A` to reply all or `F` to forward. The composer is plain text first, with bold, italic and underline (`Ctrl+B`, `Ctrl+I`, `Ctrl+U` on a selection). Attach files with **Attach** or by dropping them onto the message. The app never writes text for you.

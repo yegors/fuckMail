@@ -32,6 +32,7 @@ pub mod account_lifecycle;
 mod account_retention;
 pub mod assist_backlog;
 pub mod assist_store;
+pub mod attached_message;
 pub mod attachment_content;
 #[cfg(test)]
 mod benchmark;

@@ -167,9 +167,10 @@ Undo fails with `stale_revision` if the conversation changed again after the act
 ```sh
 fm --account ID attachment ATTACHMENT_ID                      # state only
 fm --account ID attachment ATTACHMENT_ID --output ./report.pdf
+fm --account ID attachment ATTACHMENT_ID --read               # an attached email
 ```
 
-`--output` never overwrites an existing file.
+`--output` never overwrites an existing file. `--read` prints an email attached to a message (an `.eml` file), with an id for each file inside it that these commands take too. Anyone could have written an attached email, so its sender and date are unchecked.
 
 ### Write and send
 
@@ -304,7 +305,7 @@ The methods and their parameters are described in [local-protocol.md](local-prot
 | `google` | Sign-in and everything that talks to Google (below) |
 | `mail` | `list`, `read`, `senders`, `sender`, `recipients`, `source`, `html`, `images`, `invite`, `unsubscribe`, `review`, `done`, `delay`, `undelay`, `flag`, `category`, `filing`, `undo`, `delivery` |
 | `draft` | `create`, `save`, `show`, `list`, `attach`, `discard`, `discard-status`, `undo-discard`, `transfer`, `transfer-status`, `transfer-retry`, `sources`, `source`, `authoring`, `copy`, `history`, `capture` |
-| `attachment` | Copy a stored attachment to a file |
+| `attachment` | Copy a stored attachment to a file, or read an attached email |
 | `categories` | List the account's labels |
 | `labels` | `list`, `create`, `describe`, `remove`, `auto-read`, `spam`, `sync` |
 | `calendar` | Read a date range; `search`, `reminders`, `reminder-ack` |

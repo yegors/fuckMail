@@ -2,6 +2,14 @@
 
 Notable changes to fuckMail. There are no tagged releases yet; everything is unreleased.
 
+## 2026-12-23
+
+- Emails attached to an email (`.eml` files and forwarded originals) open in the app: subject, people, date, text or HTML, and their attachments. Emails inside those open the same way; `Esc` goes back one.
+- An attached email says its sender and date can't be checked, always shows the full address and never loads remote images by itself. Encrypted ones can be downloaded, not read.
+- An attached email without a file name is listed by its subject.
+- `fm attachment ID --read` and `fm google attachment ID --read` print an attached email and the ids of the files in it.
+- A message with thousands of emails nested inside one another can no longer crash the engine or use gigabytes of memory.
+
 ## 2026-12-22
 
 - Calendar's Month view scrolls by week: turn the mouse wheel, swipe on a trackpad, or press `↑` / `↓`. The title follows the month filling the middle of the grid, and the first of each month shows its name.

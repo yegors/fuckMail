@@ -56,17 +56,19 @@ public:
     /// The eight most recent successful results, keyed by account, id and
     /// `sourceVersion`, are answered from memory. `quotes` asks for the view
     /// with quoted reply history kept, a separate result with its own image ids.
-    Q_INVOKABLE QString load(const QString &account, const QString &id, const QString &sourceVersion, bool quotes = false);
+    /// With `attached`, `id` is an attached email's attachment id and
+    /// `sourceVersion` the one requestAttachedMessage() returned.
+    Q_INVOKABLE QString load(const QString &account, const QString &id, const QString &sourceVersion, bool quotes = false, bool attached = false);
     /// A result already held, with the images loaded since; empty otherwise.
     /// Never contacts the engine.
-    Q_INVOKABLE QVariantMap cached(const QString &account, const QString &id, const QString &sourceVersion, bool quotes = false);
+    Q_INVOKABLE QVariantMap cached(const QString &account, const QString &id, const QString &sourceVersion, bool quotes = false, bool attached = false);
     /// Returns a ticket; `imageReady(ticket, result, ok)` follows.
     /// `resource` is the N of an `fm-res:N` reference in the sanitised HTML.
     /// Jobs queue and run at most six at a time. `cachedOnly` asks for the
     /// engine's on-disk copy without a network fetch. `quotes` names an image
-    /// of the view load() returned with the same flag.
+    /// of the view load() returned with the same flag, and so does `attached`.
     Q_INVOKABLE QString loadImage(const QString &account, const QString &id, const QString &sourceVersion,
-                                  int resource, bool cachedOnly = false, bool quotes = false);
+                                  int resource, bool cachedOnly = false, bool quotes = false, bool attached = false);
     /// Drops queued and running image work for one message.
     /// Dropped tickets get no imageReady signal.
     Q_INVOKABLE void cancelMessage(const QString &account, const QString &id);
@@ -154,7 +156,7 @@ signals:
     void revisionChanged();
     void pictureRevisionChanged();
 private:
-    struct ImageJob { QString ticket, account, id, version; int resource = 0; bool cachedOnly = false, quotes = false; };
+    struct ImageJob { QString ticket, account, id, version; int resource = 0; bool cachedOnly = false, quotes = false, attached = false; };
     using Callback = std::function<void(const QJsonObject &, bool)>;
     void call(const QString &account, const QString &method, const QJsonObject &params, Callback callback);
     void pumpImages();

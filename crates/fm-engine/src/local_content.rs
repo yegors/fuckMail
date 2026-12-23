@@ -100,6 +100,7 @@ impl Runtime {
                 | "google_sent_message"
                 | "draft_transfer"
                 | "attachment"
+                | "attached_message"
         )
     }
 
@@ -186,6 +187,17 @@ impl Runtime {
                 .call(move |store| store.attachment_begin(&account, &params))
                 .await?;
             return self.prepare(cancel, move |_| plan.export()).await;
+        }
+        if method == "attached_message" {
+            let plan = self
+                .core
+                .call(move |store| store.attached_message_begin(&account, &params))
+                .await?;
+            return self
+                .prepare(cancel, move |cancel| {
+                    fm_core::attached_message::read(plan, &cancel)
+                })
+                .await;
         }
         if method == "message_source" {
             let plan = self
