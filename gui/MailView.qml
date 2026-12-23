@@ -88,6 +88,15 @@ Item {
     }
     readonly property bool anyUnread: members.some(function(m) { return m.unread })
     readonly property bool anyStarred: members.some(function(m) { return m.starred })
+    // When the reader's Delay or Done was last clicked, in ms since the epoch.
+    property real heldClickedAt: 0
+    // Whether this click on Delay or Done should run: not the second half of
+    // a double click, which would land on the button the first one swapped in.
+    function heldClickAccepted() {
+        const now = Date.now(), repeat = now - heldClickedAt < Qt.styleHints.mouseDoubleClickInterval
+        heldClickedAt = now
+        return !repeat
+    }
     // Inbox and All mail list conversations as framed cards; Sent, Drafts,
     // Spam and Trash keep plain rows. A card's item is the card, then the
     // gap to the next; its legend stands above it, in the gap before.
@@ -2830,8 +2839,12 @@ Item {
                             ReaderAction { objectName: "replyButton"; text: "Reply"; iconName: "reply"; prominent: mail.composingMode === "reply" || (mail.composingMode === "" && !mail.replyAllFirst); outlined: !prominent; visible: backend.folder !== "sent"; enabled: mail.newMessageAvailable; onClicked: mail.compose("reply") }
                             ReaderAction { objectName: "forwardButton"; text: "Forward"; iconName: "forward"; prominent: mail.composingMode === "forward"; outlined: !prominent; enabled: mail.newMessageAvailable; onClicked: mail.compose("forward") }
                             Item { width: 13; height: 32; Rectangle { x: 6; y: 6; width: 1; height: 20; color: Theme.line2 } }
-                            ReaderAction { objectName: "delayConversationButton"; visible: !mail.anyStarred && backend.folder !== "sent"; text: "Delay"; iconName: "clock"; outlined: true; enabled: !backend.mutationInFlight && mail.canMutate; tip: "Hold this conversation for later · D"; onClicked: backend.setStarred(true) }
-                            ReaderAction { objectName: "doneConversationButton"; visible: mail.anyStarred && backend.folder !== "sent"; text: "Done"; iconName: "check"; outlined: true; enabled: !backend.mutationInFlight && mail.canMutate; tip: "Clear unread and stars · E"; onClicked: backend.doneConversation() }
+                            // Delay and Done stay clickable while another change saves (the read on
+                            // open, say): the backend runs a change taken meanwhile next. They share
+                            // one spot, so the second click of a double click is dropped rather than
+                            // undoing the first.
+                            ReaderAction { objectName: "delayConversationButton"; visible: !mail.anyStarred && backend.folder !== "sent"; text: "Delay"; iconName: "clock"; outlined: true; enabled: mail.canMutate; tip: "Hold this conversation for later · D"; onClicked: if (mail.heldClickAccepted()) backend.setStarred(true) }
+                            ReaderAction { objectName: "doneConversationButton"; visible: mail.anyStarred && backend.folder !== "sent"; text: "Done"; iconName: "check"; outlined: true; enabled: mail.canMutate; tip: "Clear unread and stars · E"; onClicked: if (mail.heldClickAccepted()) backend.doneConversation() }
                             Item { visible: summarizeThread.visible; width: 13; height: 32; Rectangle { x: 6; y: 6; width: 1; height: 20; color: Theme.line2 } }
                             FmButton {
                                 id: summarizeThread; objectName: "summarizeConversation"

@@ -84,6 +84,13 @@ fn attribution_end(lines: &[&str], i: usize) -> Option<usize> {
         .take(lines.len().min(i + 5))
         .skip(i)
     {
+        // An attribution is one paragraph that starts with its own "On …"
+        // line: a blank line or a later "On " line means line `i` is prose
+        // before it (a numbered "2. OK" must not swallow the reply above
+        // "On Thu, … wrote:").
+        if end > i && (line.trim().is_empty() || line.trim_start().starts_with("On ")) {
+            return None;
+        }
         joined.push(' ');
         joined.push_str(line.trim());
         let text = joined.trim_end();
@@ -202,6 +209,19 @@ mod tests {
         ] {
             assert_eq!(reply_contribution(input), expected, "{input}");
         }
+    }
+
+    #[test]
+    fn numbered_answers_before_an_attribution_are_kept() {
+        let reply = "Sam,\n\n1. Agreed, let's do it.\n\n2. OK\n\n3. Sounds good. I'll reply today.\n\nOn Thu, 17 Dec 2026 at 16:33, Alex <alex@example.test> wrote:\n\n> Hi Sam,\n> Three questions.";
+        assert_eq!(
+            reply_contribution(reply),
+            "Sam,\n\n1. Agreed, let's do it.\n\n2. OK\n\n3. Sounds good. I'll reply today."
+        );
+        assert_eq!(
+            reply_contribution("2. OK\nOn Thu, 17 Dec 2026, Alex wrote:\n> Question"),
+            "2. OK"
+        );
     }
 
     #[test]

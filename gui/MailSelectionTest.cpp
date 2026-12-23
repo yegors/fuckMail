@@ -7,6 +7,7 @@
 #include "ReplyDocument.h"
 #include "WindowPlacement.h"
 #include <QGuiApplication>
+#include <QStyleHints>
 #include <QFontInfo>
 #include <QFontDatabase>
 #include <QJsonArray>
@@ -3174,6 +3175,43 @@ public:
         require(h.keyImports.size()==2 && !h.keyImports[1]["preview"].toBool() && h.keyImports[1]["public_only"].toBool() && h.keyImports[1]["replace"].toBool() && h.keyImports[1]["path"]==keyPath,"the import stores the previewed public key, replacing only as agreed");
         qInfo()<<"A key attached to mail shows its fingerprint and warnings before anything is imported.";
     }
+    // The reader's Delay takes a click while opening the thread still saves
+    // its read, and the second click of a double click does not Done it.
+    static void delayDuringRead() {
+        Harness h;
+        h.rows={QVariant(QVariantMap{{"id","n1"},{"subject","Read n1"},{"sender_name","Sender"},{"sender_email","sender@example.test"},{"latest_at","2026-09-14T12:00:00Z"},
+            {"message_ids",QVariantList{"n1-original"}},{"revision",3},{"message_count",1},{"categories",QVariantList{}},
+            {"group","review"},{"kind","people"},{"unread",true},{"starred",false}})};
+        h.summary={{"filtered_group_counts",QJsonObject{{"review",1},{"held",0}}},{"done_months",QJsonArray{}}};
+        QTemporaryDir copy; copyModule(copy);
+        QQmlApplicationEngine qml; FmIconItem::registerType();
+        qml.addImportPath(copy.path()); qml.rootContext()->setContextProperty("backend",&h.backend);
+        qml.loadData("import QtQuick\nimport QtQuick.Controls\nimport SelectionTest 1.0\nApplicationWindow { visible:true; color:Theme.canvas; width:1280; height:800; property bool singleKeysAllowed:true; property bool searchPopupOpen:false; MailView { anchors.fill:parent } }",QUrl::fromLocalFile(copy.filePath("Delay.qml")));
+        require(!qml.rootObjects().isEmpty(),"delay MailView loads");
+        auto *window=qobject_cast<QQuickWindow *>(qml.rootObjects().first());
+        await([&]{return window->isExposed();},"delay window exposed");
+        const auto settle=[&](int ms){ QElapsedTimer t; t.start(); while(t.elapsed()<ms) QCoreApplication::processEvents(QEventLoop::AllEvents,5); };
+        h.backend.m_folder="inbox"; h.backend.m_selected.clear(); h.backend.loadConversations();
+        await([&]{return !h.backend.m_loading && h.backend.conversations().size()==1;},"unread Inbox loads");
+        h.backend.openConversation("n1");
+        auto read=h.take(); require(read.request["params"].toObject()["read"]==true,"opening unread mail reads it");
+        QQuickItem *delay=nullptr;
+        await([&]{ delay=find(window->contentItem(),"delayConversationButton"); return delay && delay->isVisible() && delay->width()>10; },"Delay shows under the thread");
+        settle(200);
+        require(h.backend.mutationInFlight() && delay->isEnabled(),"Delay stays clickable while the read saves");
+        const auto centre=delay->mapToScene({delay->width()/2,delay->height()/2}).toPoint();
+        QTest::mouseClick(window,Qt::LeftButton,{},centre); settle(30);
+        QTest::mouseClick(window,Qt::LeftButton,{},centre); settle(30);
+        require(h.writes.isEmpty(),"the click waits for the read");
+        h.finish(read);
+        auto star=h.take();
+        require(star.request["params"].toObject()["starred"]==true && !star.request["params"].toObject().contains("read"),"the click taken during the read Delays the thread");
+        h.finish(star);
+        await([&]{return !h.backend.m_mutatingConversation;},"Delay settles");
+        settle(QGuiApplication::styleHints()->mouseDoubleClickInterval()+100);
+        require(h.writes.isEmpty(),"the second click of the double click is dropped, not Done");
+        qInfo()<<"Delay takes a click while the read on open saves, once per double click.";
+    }
     static void headerCopies() {
         Harness h;
         h.laterMessages={QJsonObject{{"id","a-reply"},{"unread",false},{"starred",false},{"sender_name","Nicole Doutre"},{"sender_email","nicole@example.test"},
@@ -3738,6 +3776,6 @@ public:
         require(boundary.of("2026-11-01T03:59:59Z")=="done:2026-10" && boundary.of("2026-11-01T04:00:00Z")=="done:today"
             && boundary.of("2026-11-02T04:59:59Z")=="done:today" && boundary.of("2026-11-02T05:00:00Z")=="done:week", "Today follows local midnight across the 25-hour daylight-saving day");
     }
-    static void run(){protectedMail();encryptedReply();keyFromMail();longThreadOpensAtUnread();reviewLeavesWhileOpen();readMovesWithoutLists();explicitActionsFold();motionControls();scopedRefreshes();readerMemorySharing();photoFillsCircle();forwardLayout();pagingKeepsLength();refreshedRowMoves();refreshedInboxCards();headerCopies();replyAfterDiscard();replySources();replyAllFollowsYourMessage();actionsDuringRead();mutations();danglingViewReference();undoActions();remoteMail();controls();reviewTransitions();monthToggles();monthFoldFrames();listGeometry();longBodyPaints();searchReader();oneLineRows();searchOpensMonths();doneGroups();engineDrop();accountControls();qInfo()<<"Inbox scope, immutable bulk targets, native navigation/layout and account backlog controls pass.";}
+    static void run(){protectedMail();encryptedReply();keyFromMail();longThreadOpensAtUnread();reviewLeavesWhileOpen();readMovesWithoutLists();explicitActionsFold();motionControls();scopedRefreshes();readerMemorySharing();photoFillsCircle();forwardLayout();pagingKeepsLength();refreshedRowMoves();refreshedInboxCards();headerCopies();replyAfterDiscard();replySources();replyAllFollowsYourMessage();actionsDuringRead();delayDuringRead();mutations();danglingViewReference();undoActions();remoteMail();controls();reviewTransitions();monthToggles();monthFoldFrames();listGeometry();longBodyPaints();searchReader();oneLineRows();searchOpensMonths();doneGroups();engineDrop();accountControls();qInfo()<<"Inbox scope, immutable bulk targets, native navigation/layout and account backlog controls pass.";}
 };
 int main(int argc,char **argv){QGuiApplication app(argc,argv);QQuickStyle::setStyle("Basic");for(const auto *font:{"Geist-Regular.ttf","Geist-Medium.ttf","Geist-SemiBold.ttf"}) require(QFontDatabase::addApplicationFont(QString(FM_GUI_SOURCE_DIR)+"/fonts/"+font)>=0,"bundled font loads");QGuiApplication::setFont(QFont("Geist",10));if(app.arguments().contains("--gpu")) { MailSelectionTest::photoFillsCircle(true); MailSelectionTest::folderSwitchSpeed(); MailSelectionTest::monthFoldFrames(); MailSelectionTest::listGeometry(); MailSelectionTest::longBodyPaints(); } else if(app.arguments().contains("--memory-check")) MailSelectionTest::memoryChecks(); else if(app.arguments().contains("--refresh-check")) MailSelectionTest::refreshChecks(); else MailSelectionTest::run();return 0;}
