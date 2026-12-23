@@ -1293,3 +1293,15 @@ fn pgp_commands_check_scope_and_input_before_storage() {
         assert!(!profile.exists(), "{args:?} must not open storage");
     }
 }
+
+#[test]
+fn reading_an_attached_email_does_not_also_save_it() {
+    let root = tempfile::tempdir().unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_fm"))
+        .args(["attachment", "a/0", "--read", "--output"])
+        .arg(root.path().join("saved.eml"))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(!root.path().join("saved.eml").exists());
+}

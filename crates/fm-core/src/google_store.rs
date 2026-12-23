@@ -479,20 +479,13 @@ fn staged_attachments(
         if attachments.len() >= MAX_RECEIVED_ATTACHMENTS {
             return Err(GoogleError::InvalidResponse("Too many staged attachments"));
         }
-        let mime_type = part
-            .content_type()
-            .map(|ct| {
-                format!(
-                    "{}/{}",
-                    ct.c_type,
-                    ct.c_subtype.as_deref().unwrap_or("octet-stream")
-                )
-            })
-            .unwrap_or_else(|| "application/octet-stream".into());
         let bytes = part.contents();
         attachments.push(StagedAttachment {
-            name: bounded_header(part.attachment_name().unwrap_or("attachment.bin"), 1024)?,
-            mime_type,
+            name: match part.attachment_name() {
+                Some(name) => bounded_header(name, 1024)?,
+                None => fm_mail::attached::fallback_name(part),
+            },
+            mime_type: fm_mail::attached::mime_type(part),
             hash: format!("{:x}", Sha256::digest(bytes)),
             size: bytes.len() as u64,
             index: Some(index),

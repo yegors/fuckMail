@@ -1283,6 +1283,7 @@ fn handshake_metadata(store: &mut fm_core::Store) -> fm_core::Result<Value> {
         "draft_attachment_import",
         "calendar",
         "attachment",
+        "attached_message",
         "categories",
         "label_catalog",
         "label_create",
@@ -1489,6 +1490,7 @@ mod session_tests {
             for method in [
                 "conversations",
                 "message_source",
+                "attached_message",
                 "message_invite",
                 "flag",
                 "preferences_save",

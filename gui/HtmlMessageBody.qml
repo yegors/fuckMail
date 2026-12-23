@@ -18,6 +18,9 @@ ColumnLayout {
     property bool active: false
     // Show the quoted reply history the reader otherwise leaves out.
     property bool quotes: false
+    // `message` is an email attached to one: its id is the attachment's, and
+    // its images never load by themselves, since anyone could have written it.
+    property bool attached: false
     // The search's phrases, tinted where they appear.
     property var matchPhrases: []
     // Quoted lines the original does not have, tinted in the accent while no
@@ -35,7 +38,7 @@ ColumnLayout {
     // "always load images" apply, since anyone can write a From address.
     property bool senderVerified: false
     readonly property var service: backend.htmlContent || null
-    readonly property string identity: account + "/" + (message.id || "") + "/" + (message.source_version || "") + (quotes ? "/quotes" : "")
+    readonly property string identity: account + "/" + (message.id || "") + "/" + (message.source_version || "") + (quotes ? "/quotes" : "") + (attached ? "/attached" : "")
     readonly property string sender: message.sender_email || ""
     readonly property bool failed: !!error || !!result.too_large || result.has_html === false || view.status === "failed"
     readonly property string failure: error || (result.too_large ? "This message's HTML is too large to show." : view.failure)
@@ -65,7 +68,7 @@ ColumnLayout {
     // A result the GUI already holds is shown without waiting for the engine.
     function fromCache() {
         if (!active || !service || ticket || result.id || error || !message.id || !message.source_version) return false
-        const hit = service.cached(account, message.id, message.source_version, quotes)
+        const hit = service.cached(account, message.id, message.source_version, quotes, attached)
         if (!hit || hit.id !== message.id || hit.source_version !== message.source_version) return false
         result = hit
         assign()
@@ -74,16 +77,16 @@ ColumnLayout {
     function load() {
         if (!active || !service || ticket || result.id || error || fromCache() || !backend.connected) return
         if (!message.source_available || !message.source_version) { error = "This message's source is not available."; return }
-        ticket = service.load(account, message.id, message.source_version, quotes)
+        ticket = service.load(account, message.id, message.source_version, quotes, attached)
     }
     function request(id, cachedOnly) {
-        const ticket = service.loadImage(account, message.id, message.source_version, id, cachedOnly, quotes)
+        const ticket = service.loadImage(account, message.id, message.source_version, id, cachedOnly, quotes, attached)
         const next = Object.assign({}, imageTickets); next[ticket] = id; imageTickets = next
     }
     function setImage(id, value) { const next = Object.assign({}, images); next[id] = value; images = next }
     // Inline and cached images show at once; remote ones wait for Load images.
     function assign() {
-        const next = {}, allowed = loadRequested || (senderVerified && service.imagesAllowed(account, sender))
+        const next = {}, allowed = loadRequested || (!attached && senderVerified && service.imagesAllowed(account, sender))
         for (const r of (result.resources || [])) {
             const blocked = r.host ? service.blockedBy(r.host) : ""
             if (r.kind === "insecure") next[r.id] = {state: "insecure"}

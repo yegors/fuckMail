@@ -379,7 +379,7 @@ void MailBackend::request(const QString &method, const QString &account, const Q
     if (blockArchivedRequest(method, account)) {
         callback({{"code", "account_removed"}, {"message", "This account is a read-only archive. Restore it explicitly before making changes."}}, false); return;
     }
-    const bool automaticRead = method == "status" || method == "message_source" || method == "message_invite" || method == "assist_progress" || method == "google_send_progress" || (m_automaticReadScope && (method == "accounts" || method == "preferences_get"
+    const bool automaticRead = method == "status" || method == "message_source" || method == "message_invite" || method == "attached_message" || method == "assist_progress" || method == "google_send_progress" || (m_automaticReadScope && (method == "accounts" || method == "preferences_get"
         || method == "categories" || method == "conversation" || method == "draft_get" || method == "capture_history"
         || method == "google_sync_status" || method == "google_mail_mutation_status" || method == "conversations" || method == "google_sent" || method == "google_sent_message"
         || method == "calendar_combined" || method == "calendar_sources"));

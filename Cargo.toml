@@ -1,6 +1,6 @@
 [workspace]
 members = ["crates/fm-*"]
-exclude = ["crates/fm-calendar/vendor/rrule"]
+exclude = ["crates/fm-calendar/vendor/rrule", "crates/fm-mail/vendor/mail-parser"]
 resolver = "2"
 
 [workspace.package]
@@ -9,6 +9,11 @@ edition = "2021"
 rust-version = "1.88"
 license = "MIT"
 publish = false
+
+# The pinned version with a limit on emails nested inside emails; see
+# FUCKMAIL-PATCH.md there.
+[patch.crates-io]
+mail-parser = { path = "crates/fm-mail/vendor/mail-parser" }
 
 [profile.release]
 lto = "thin"

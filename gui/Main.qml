@@ -584,8 +584,10 @@ ApplicationWindow {
         visible: backend.reminders.length > 0 && !startupOverlay.visible
     }
     ActionToast {
+        // Over an open attached email, not dimmed behind it.
+        parent: mailView.toastHost || window.contentItem
         anchors.horizontalCenter: parent.horizontalCenter; anchors.bottom: parent.bottom
-        anchors.bottomMargin: 16 + (window.workspace === "mail" && window.timelineVisible && !window.timelineAtTop ? timeline.height : 0)
+        anchors.bottomMargin: 16 + (!mailView.toastHost && window.workspace === "mail" && window.timelineVisible && !window.timelineAtTop ? timeline.height : 0)
         maximumWidth: window.width * 0.7; z: 210
     }
     CalendarOperations { id: toastCalendarActivity }

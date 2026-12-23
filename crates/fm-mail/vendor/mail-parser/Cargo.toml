@@ -1,0 +1,46 @@
+# The registry manifest of mail-parser 0.11.9 without its examples, test and
+# bench targets; see FUCKMAIL-PATCH.md.
+[package]
+edition = "2024"
+name = "mail-parser"
+version = "0.11.9"
+authors = ["Stalwart Labs <hello@stalw.art>"]
+description = "Fast and robust e-mail parsing library for Rust"
+homepage = "https://github.com/stalwartlabs/mail-parser"
+readme = "README.md"
+license = "Apache-2.0 OR MIT"
+repository = "https://github.com/stalwartlabs/mail-parser"
+publish = false
+autotests = false
+
+[features]
+base64_slice = ["dep:memchr"]
+default = []
+full_encoding = ["encoding_rs"]
+rkyv = ["dep:rkyv"]
+serde = ["dep:serde"]
+
+[lib]
+name = "mail_parser"
+path = "src/lib.rs"
+doctest = false
+
+[dependencies.encoding_rs]
+version = "0.8"
+optional = true
+
+[dependencies.hashify]
+version = "0.2"
+
+[dependencies.memchr]
+version = "2.7"
+optional = true
+
+[dependencies.rkyv]
+version = "0.8"
+optional = true
+
+[dependencies.serde]
+version = "1.0"
+features = ["derive"]
+optional = true

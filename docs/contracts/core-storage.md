@@ -1,5 +1,17 @@
 # Core and storage
 
+## D238 — attached emails (Core112)
+
+- **What counts.** `fm_mail::attached::is_email`: `message/rfc822`, `message/global`, or a name ending `.eml`. A nameless one is named from its subject plus `.eml`. Names lose control and direction-changing characters.
+- **Ids.** File `n` (0-based, in the parser's attachment order) inside the attached email `<id>` is `<id>/<n>`, repeated for each level. `attachment` takes these ids for state, export and `preview`, and so do `pgp:` ids. The outer attachment is verified against its message's source each time.
+- **`attached_message {id}`** (read, account) returns `{account, id, name, size, source_version, subject, sender_name, sender_email, sent_at, metadata, encrypted, has_html, body_text, text_truncated, attachments, attachments_truncated}`. `source_version` is the SHA-256 of the email's bytes. It marks nothing read and carries no sender check, invitation or unsubscribe option.
+- **`message_html` and `message_image`** with `attached: true` take that `id` and `source_version`. The view has no sender, so a sender's "always load images" never applies.
+- **Refusals.** `not_an_email` (none of an email's headers), `too_deep` (more than 8 emails inside one another; files at the last level can still be saved), `not_found`, `stale_source`.
+- **Encrypted.** An encrypted attached email has `encrypted: true`, no text and no HTML; it is never decrypted. Files and pictures out of an encrypted message stay under `<profile>/decrypted/`.
+- **Parser limit.** `crates/fm-mail/vendor/mail-parser` parses at most 4 emails inside one another, and none inside an encoded one; the rest are attachments with their own bytes.
+
+Consumers: Mail UI173, CLI71, Gmail49. No schema, fixture or protocol-version change.
+
 ## D235 — an unwritten reply answers the newest message (Core111)
 
 - A conversation's legacy reply that was never saved (`draft_get` or a first `draft_save` with `conversation_id` and no `source_message_id`) takes its source from `Store::reply_source`: the newest message that isn't a forward the account sent (`sent`, subject starting "Fwd:" or "Fw:", any case), or the newest of all when there is no other. It used to take the newest message from someone else.

@@ -1,5 +1,12 @@
 # Gmail provider
 
+## D238 — attached emails in server-only mail (Gmail49)
+
+- `google_remote_attachment` takes the nested ids of Core112 (`remote-att:<message>:<index>/<n>…`), and `message: true` to return the email in `attached_message`'s shape instead of a file. `has_html` is always false there: remote mail is read as text.
+- `preview` pictures are cached by the whole nested id.
+
+Consumers: Core112, Mail UI173, CLI71.
+
 ## D220 — the send-as name (Gmail48)
 
 - `GmailCall::send_as` (`settings.sendAs.list`, 1 unit, UserRead) returns `GmailSendAsList`; `primary_name()` is the trimmed display name of the entry with `isPrimary`, or none. Addresses over 320 bytes or names over 1 KiB are refused.

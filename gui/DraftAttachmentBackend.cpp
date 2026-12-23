@@ -374,6 +374,20 @@ QString MailBackend::requestAttachmentPreview(const QString &account, const QStr
     });
     return ticket;
 }
+QString MailBackend::requestAttachedMessage(const QString &account, const QString &id) {
+    const auto ticket = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    QTimer::singleShot(0, this, [this, ticket, account, id] {
+        auto answer = [this, ticket, account, id](auto result, bool ok) {
+            ok = ok && result["account"] == account && result["id"] == id;
+            if (!ok && result["message"].toString().isEmpty()) result = {{"message", "This email could not be read. Try again in a moment."}};
+            emit attachedMessageReady(ticket, result.toVariantMap(), ok);
+        };
+        if (id.startsWith(u"remote-att:")) googleOperation("google_remote_attachment", account, {{"id", id}, {"message", true}}, std::move(answer));
+        else request("attached_message", account, {{"id", id}}, std::move(answer));
+    });
+    return ticket;
+}
+
 QString MailBackend::downloadAttachment(const QString &account, const QString &id, const QString &name) {
     const QFileInfo original(attachmentSaveLocation(name).toLocalFile());
     const auto directory = original.absoluteDir();

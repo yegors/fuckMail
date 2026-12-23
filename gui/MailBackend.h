@@ -356,6 +356,10 @@ public:
     // An image's engine-made PNG ({preview_url, width, height} or preview_error),
     // or with `video` the local copy a player opens when the person asks.
     Q_INVOKABLE QString requestAttachmentPreview(const QString &account, const QString &id, bool video = false);
+    // Reads an attached email, by its attachment id, for AttachedEmailViewer;
+    // attachedMessageReady answers with the engine's `attached_message` result
+    // or {code, message}.
+    Q_INVOKABLE QString requestAttachedMessage(const QString &account, const QString &id);
     Q_INVOKABLE QString saveAttachment(const QString &account, const QString &id, const QUrl &destination);
     Q_INVOKABLE QString downloadAttachment(const QString &account, const QString &id, const QString &name);
     Q_INVOKABLE QUrl attachmentSaveLocation(const QString &name) const;
@@ -548,6 +552,7 @@ signals:
     void binCountsChanged();
     void binActionFinished(const QString &action, bool ok, const QVariantMap &result);
     void attachmentPreviewReady(const QString &ticket, const QVariantMap &result, bool ok);
+    void attachedMessageReady(const QString &ticket, const QVariantMap &result, bool ok);
     void attachmentSaved(const QString &ticket, const QString &error);
     void mailSelectionRestored(const QVariantList &rows);
     void messageSourceReady(const QString &ticket, const QVariantMap &result, bool ok);

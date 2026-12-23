@@ -13,6 +13,7 @@ use fm_mail::html_view::{self, HtmlView, ResourceKind};
 use mail_parser::MimeHeaders;
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
@@ -37,6 +38,9 @@ pub struct HtmlPlan {
     /// Its image and link ids are its own.
     pub quotes: bool,
     pgp: crate::pgp::ReadKeys,
+    /// The view is of an attached email (`attached: true`): `message` is its
+    /// attachment id and `version` the SHA-256 of its bytes.
+    attached: Option<crate::content::AttachmentPlan>,
 }
 
 impl HtmlPlan {
@@ -52,14 +56,16 @@ impl Store {
     /// Validate that `id` is this account's message at exactly `source_version`.
     /// An optional `quotes` boolean asks for the view with reply history kept,
     /// and `decrypt` for encrypted mail to be decrypted rather than left
-    /// without HTML.
+    /// without HTML. With `attached`, `id` names an attached email instead and
+    /// `source_version` is the one `attached_message` returned; it is checked
+    /// when the file is read.
     pub fn message_html_begin(
         &self,
         account: &str,
         request: &Value,
         extra: &[&str],
     ) -> Result<HtmlPlan> {
-        let mut allowed = vec!["id", "source_version", "quotes", "decrypt"];
+        let mut allowed = vec!["id", "source_version", "quotes", "decrypt", "attached"];
         allowed.extend_from_slice(extra);
         fields(request, &allowed)?;
         let quotes = match request.get("quotes") {
@@ -69,6 +75,24 @@ impl Store {
         };
         let decrypt = crate::message_source::decrypt_flag(request)?;
         let mid = id(string(request, "id")?)?;
+        match request.get("attached") {
+            None | Some(Value::Bool(false)) => {}
+            Some(Value::Bool(true)) => {
+                return Ok(HtmlPlan {
+                    blobs: self.google_blob_store(),
+                    account: account.into(),
+                    message: mid.into(),
+                    version: string(request, "source_version")?.into(),
+                    // Anyone could have written its From, so it has no sender
+                    // whose images may load by themselves.
+                    sender: String::new(),
+                    quotes,
+                    pgp: self.pgp_read_keys()?,
+                    attached: Some(self.attachment_begin(account, &json!({"id":mid}))?),
+                });
+            }
+            _ => return Err(err("invalid_request", "attached must be true or false")),
+        }
         let found: Option<(String, String)> = self
             .db
             .query_row(
@@ -93,6 +117,7 @@ impl Store {
             sender: sender.trim().to_ascii_lowercase(),
             quotes,
             pgp: self.pgp_read_keys()?.decrypting(decrypt),
+            attached: None,
         })
     }
 }
@@ -108,14 +133,57 @@ fn inline_key(plan: &HtmlPlan, resource: usize) -> String {
     view_cache::key(&[kind, &plan.version, &resource.to_string()])
 }
 
-/// The message's source, decrypted when it is encrypted. A message that
-/// can't be decrypted shows no HTML.
-fn parse_source(plan: &HtmlPlan, cancel: &CancellationToken) -> Result<crate::pgp::Readable> {
+/// What a view is built from.
+struct Source {
+    bytes: zeroize::Zeroizing<Vec<u8>>,
+    /// It came from decrypting, so nothing of it is cached past the engine.
+    decrypted: bool,
+    /// It is encrypted and was not decrypted, so it has no HTML to show.
+    sealed: bool,
+}
+
+/// The message's source, decrypted when it is encrypted, or the attached
+/// email's bytes. An encrypted email attached to another is left sealed.
+fn parse_source(plan: &HtmlPlan, cancel: &CancellationToken) -> Result<Source> {
     if cancel.is_cancelled() {
         return Err(err("cancelled", "Message read cancelled"));
     }
+    if let Some(attached) = &plan.attached {
+        let opened = attached.open()?;
+        let bytes = zeroize::Zeroizing::new(opened.file.bytes);
+        if format!("{:x}", Sha256::digest(&bytes[..])) != plan.version {
+            return Err(err(
+                "stale_source",
+                "Message content changed. Reopen the message.",
+            ));
+        }
+        let parsed = crate::attached_message::parse(&bytes)?;
+        let sealed = fm_pgp::protection(&parsed) == fm_pgp::Protection::Encrypted;
+        drop(parsed);
+        return Ok(Source {
+            bytes,
+            decrypted: opened.decrypted,
+            sealed,
+        });
+    }
     let raw = crate::local_content::read_source(&plan.blobs, &plan.version)?;
-    Ok(plan.pgp.readable(raw))
+    let readable = plan.pgp.readable(raw);
+    let decrypted = readable.decrypted();
+    Ok(Source {
+        sealed: readable.opened.as_ref().is_some_and(|o| o.encrypted) && !decrypted,
+        decrypted,
+        bytes: readable.bytes,
+    })
+}
+
+/// What a plan's view is remembered by. An attached email is remembered by its
+/// own id as well, so its hash alone never shows it to a caller whose
+/// attachment was not read and found to match.
+fn view_name(plan: &HtmlPlan) -> String {
+    match plan.attached {
+        Some(_) => format!("{}\0{}\0{}", plan.account, plan.message, plan.version),
+        None => plan.version.clone(),
+    }
 }
 
 fn unparsable() -> crate::CoreError {
@@ -133,10 +201,11 @@ fn unparsable() -> crate::CoreError {
 fn view(plan: &HtmlPlan, cancel: &CancellationToken) -> Result<(Option<Arc<HtmlView>>, bool)> {
     type Manifest = (String, bool, Option<Arc<HtmlView>>, bool);
     static MANIFESTS: Mutex<VecDeque<Manifest>> = Mutex::new(VecDeque::new());
+    let name = view_name(plan);
     if let Ok(cache) = MANIFESTS.lock() {
         if let Some((_, _, view, decrypted)) = cache
             .iter()
-            .find(|(v, q, _, _)| v == &plan.version && *q == plan.quotes)
+            .find(|(v, q, _, _)| *v == name && *q == plan.quotes)
         {
             // A view decrypted earlier isn't shown to a read that leaves the
             // message sealed.
@@ -146,14 +215,13 @@ fn view(plan: &HtmlPlan, cancel: &CancellationToken) -> Result<(Option<Arc<HtmlV
             return Ok((view.clone(), *decrypted));
         }
     }
-    let readable = parse_source(plan, cancel)?;
-    let decrypted = readable.decrypted();
-    let undecrypted = readable.opened.as_ref().is_some_and(|o| o.encrypted) && !decrypted;
-    if undecrypted {
+    let source = parse_source(plan, cancel)?;
+    let decrypted = source.decrypted;
+    if source.sealed {
         return Ok((None, false));
     }
     let parsed = mail_parser::MessageParser::default()
-        .parse(&readable.bytes[..])
+        .parse(&source.bytes[..])
         .ok_or_else(unparsable)?;
     let sanitize = if plan.quotes {
         html_view::sanitize_with_quotes
@@ -175,7 +243,7 @@ fn view(plan: &HtmlPlan, cancel: &CancellationToken) -> Result<(Option<Arc<HtmlV
         return Err(err("cancelled", "Message read cancelled"));
     }
     if let Ok(mut cache) = MANIFESTS.lock() {
-        cache.push_front((plan.version.clone(), plan.quotes, view.clone(), decrypted));
+        cache.push_front((name, plan.quotes, view.clone(), decrypted));
         cache.truncate(MANIFESTS_KEPT);
     }
     Ok((view, decrypted))
@@ -344,9 +412,9 @@ pub fn resolve_image(
 }
 
 fn inline_part(plan: &HtmlPlan, cid: &str, cancel: &CancellationToken) -> Result<Vec<u8>> {
-    let readable = parse_source(plan, cancel)?;
+    let source = parse_source(plan, cancel)?;
     let parsed = mail_parser::MessageParser::default()
-        .parse(&readable.bytes[..])
+        .parse(&source.bytes[..])
         .ok_or_else(unparsable)?;
     let part = parsed
         .parts

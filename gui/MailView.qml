@@ -50,7 +50,7 @@ Item {
     property string replyRevealIdentity: ""
     readonly property string composerIdentity: backend.account + (backend.activeDraftId.length ? "/draft/" + backend.activeDraftId : "/" + backend.selectedId)
     readonly property bool newMessageAvailable: backend.connected && backend.account.length > 0 && !backend.accountArchived && !backend.unsavedAccountBuffer
-    readonly property bool popupOpen: mediaViewer.visible || assistancePopupOpen() || labelMenu.visible || textMenu.visible || discardSelection.visible || binConfirm.visible || reconnectPrompt.visible || railCategories.visible || senderCard.visible || morePopup.visible || capturePopup.visible || binMenu.visible || keepDialog.visible || reply.popupOpen || (mail.ApplicationWindow.window && mail.ApplicationWindow.window.searchPopupOpen)
+    readonly property bool popupOpen: mediaViewer.visible || emailViewer.visible || assistancePopupOpen() || labelMenu.visible || textMenu.visible || discardSelection.visible || binConfirm.visible || reconnectPrompt.visible || railCategories.visible || senderCard.visible || morePopup.visible || capturePopup.visible || binMenu.visible || keepDialog.visible || reply.popupOpen || (mail.ApplicationWindow.window && mail.ApplicationWindow.window.searchPopupOpen)
     readonly property bool canMutate: { const accounts = backend.accounts; return backend.connected && backend.accountCapability(backend.account,"mail_write") }
     readonly property bool singleKeyActionsAllowed: mail.visible && !popupOpen && mail.ApplicationWindow.window && mail.ApplicationWindow.window.singleKeysAllowed
     // Spam is listed and read live from Gmail; none of it is stored. Spam and
@@ -116,7 +116,7 @@ Item {
     }
     readonly property var latest: members.length ? members[members.length - 1] : ({})
     property var participantMetadata: ({})
-    onExpansionKeyChanged: { participantMetadata = ({});mediaViewer.close() }
+    onExpansionKeyChanged: { participantMetadata = ({});mediaViewer.close();emailViewer.close() }
     function recordMetadata(id, rows) { const next=Object.assign({},participantMetadata); next[id]=rows; participantMetadata=next }
     readonly property var participants: {
         const seen = {}, people = []
@@ -2705,65 +2705,17 @@ Item {
                                     }
                                     Repeater {
                                         model: messageBody.htmlShown || messageBody.sealedShown ? [] : messageBody.rows
-                                        TextArea {
+                                        MessageTextRow {
                                             id: bodyText
-                                            required property var modelData
-                                            required property int index
-                                            // A forward's rows: its label, header block, text, and the
-                                            // history it quotes, one indent and bar per level.
-                                            readonly property string kind: modelData.kind || ""
-                                            readonly property int level: modelData.depth || 0
-                                            // A quoted line the original does not have: an answer inside the quote.
-                                            readonly property bool added: !!modelData.added
                                             objectName: index === 0 ? "messageBody_" + member.modelData.id : "messageBodyPart_" + member.modelData.id + "_" + index
-                                            // Search matches tinted in the document.
-                                            readonly property var matchKey: [mail.bodyPhrases, Theme.matchTint]
-                                            onMatchKeyChanged: backend.markDocument(bodyText, mail.bodyPhrases, Theme.matchTint)
-                                            Component.onCompleted: { backend.drawWholeText(bodyText); backend.markDocument(bodyText, mail.bodyPhrases, Theme.matchTint) }
-                                            onTextChanged: backend.drawWholeText(bodyText)
-                                            Layout.fillWidth: true; text: mail.presentLinks(modelData.html)
-                                            readOnly: true; selectByMouse: true; wrapMode: TextEdit.Wrap; textFormat: TextEdit.RichText
-                                            palette.link: Theme.text
-                                            color: kind === "forward" ? Theme.inkAlpha(.5) : kind === "headers" ? Theme.inkAlpha(.72)
-                                                : added ? Theme.text : kind === "quote" || kind === "attribution" ? Theme.inkAlpha(.55) : member.isLast ? Theme.text : Theme.inkAlpha(.78)
-                                            font.family: Theme.fontFamily
-                                            font.pointSize: Theme.fontPoints(kind === "forward" ? 10.5 : kind === "headers" || kind === "attribution" ? 12 : kind === "quote" ? 13 : 14)
-                                            font.capitalization: kind === "forward" ? Font.AllUppercase : Font.MixedCase
-                                            font.letterSpacing: kind === "forward" ? 0.6 : 0
-                                            leftPadding: level * 16; rightPadding: 0
-                                            topPadding: kind === "forward" && index > 0 ? 14 : 0
-                                            bottomPadding: kind === "headers" ? 10 : kind === "quote" ? 12 : kind === "attribution" ? 6 : 0
-                                            background: null
-                                            // An added line sits on an accent tint, its bar in the accent.
-                                            Rectangle {
-                                                visible: bodyText.added; z: -1; radius: 3; color: Theme.accentAlpha(.1)
-                                                x: bodyText.level * 16 - 6; y: -3; width: bodyText.width - x; height: bodyText.height - bodyText.bottomPadding + 6
-                                            }
-                                            // A rule above the label sets the forward apart from the note before it.
-                                            Rectangle { visible: bodyText.kind === "forward" && bodyText.index > 0; width: parent.width; height: 1; color: Theme.inkAlpha(.1) }
-                                            // A level's bar runs on into the next row while the quote does.
-                                            readonly property var following: messageBody.rows[index + 1] || ({})
-                                            Repeater {
-                                                model: bodyText.kind === "quote" ? bodyText.level : 0
-                                                Rectangle {
-                                                    required property int index
-                                                    readonly property bool continues: bodyText.following.kind === "quote" && bodyText.following.depth > index
-                                                    x: index * 16; width: 2; radius: continues ? 0 : 1; color: bodyText.added && index === bodyText.level - 1 ? Theme.accentAlpha(.7) : Theme.inkAlpha(.16)
-                                                    height: continues ? bodyText.height + messageBody.spacing : bodyText.height - bodyText.bottomPadding
-                                                }
-                                            }
+                                            rows: messageBody.rows; gap: messageBody.spacing; phrases: mail.bodyPhrases
+                                            ink: member.isLast ? Theme.text : Theme.inkAlpha(.78)
+                                            text: mail.presentLinks(modelData.html)
                                             Accessible.name: "Message from " + member.modelData.sender_name
                                             onLinkActivated: function(link) { mail.openBodyLink(link) }
-                                            // The app's own text menu, not Qt's.
-                                            ContextMenu.menu: null
                                             TapHandler { acceptedButtons: Qt.RightButton; onTapped: function(point) { textMenu.show(bodyText, point.position.x, point.position.y) } }
-                                            HoverHandler { id: bodyHover }
-                                            onHoveredLinkChanged: {
-                                                if (!hoveredLink) { linkCard.scheduleHide(); return }
-                                                const r = positionToRectangle(positionAt(bodyHover.point.position.x, bodyHover.point.position.y))
-                                                const p = mapToItem(Overlay.overlay, r.x, r.y)
-                                                linkCard.hover(hoveredLink, Qt.rect(p.x, p.y, Math.max(1, r.width), r.height), backend.selectedId)
-                                            }
+                                            onLinkPointed: function(href, box) { linkCard.hover(href, box, backend.selectedId) }
+                                            onLinkLeft: linkCard.scheduleHide()
                                         }
                                     }
                                     // "···" under the message: shows or hides the quoted history left
@@ -2823,6 +2775,7 @@ Item {
                                             previewActive: { const scroll=reader.contentY, extent=reader.contentHeight, frame=reader.height, placed=y+attachmentFlow.y+memberLoader.y; const pos=mapToItem(reader,0,0);return mail.visible && member.isExpanded && attachmentFlow.visible && modelData.state !== "remote" && pos.y+height>0 && pos.y<reader.height }
                                             maximumWidth: (attachmentFlow.width - (Math.max(1,Math.floor((attachmentFlow.width+10)/210))-1)*10)/Math.max(1,Math.floor((attachmentFlow.width+10)/210))
                                             onOpenMedia: function(attachment) { mail.showAttachment(attachment) }
+                                            onOpenEmail: function(attachment) { emailViewer.show(backend.account, attachment, mail.thread.subject || "") }
                                             // A message still on its way to Gmail previews the copies it was sent from.
                                             available: modelData.state === "available" || modelData.state === "remote"
                                         }
@@ -3204,11 +3157,19 @@ Item {
         Shortcut { sequences: ["Return", "Enter"]; enabled: keepDialog.visible; onActivated: keepDialog.saveToDrafts() }
     }
     AttachmentViewer { id: mediaViewer; backdrop: mail }
+    AttachedEmailViewer {
+        id: emailViewer; reader: mail
+        onMediaRequested: function(items, attachment) { mail.showMedia(items, attachment) }
+        onLinkHovered: function(href, box) { linkCard.hover(href, box, backend.selectedId) }
+        onLinkExited: linkCard.scheduleHide()
+    }
+    readonly property Item toastHost: emailViewer.toastHost
     function showAttachment(attachment) {
-        const media=[]
-        for(const message of members) for(const item of message.attachments || []) {
-            if(item.state === "available" && (/^image\//i.test(item.mime_type || "") || /\.(png|jpe?g|gif|webp|bmp|ico|tiff?)$/i.test(item.name || "") || mediaViewer.isVideo(item))) media.push(item)
-        }
+        showMedia([].concat(...Array.from(members, message => message.attachments || [])), attachment)
+    }
+    // The viewer steps through the images and videos among `items`.
+    function showMedia(items, attachment) {
+        const media=items.filter(item => item.state === "available" && (/^image\//i.test(item.mime_type || "") || /\.(png|jpe?g|gif|webp|bmp|ico|tiff?)$/i.test(item.name || "") || mediaViewer.isVideo(item)))
         const index=media.findIndex(item=>item.id===attachment.id)
         if(index>=0)mediaViewer.show(backend.account,media,index)
     }

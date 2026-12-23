@@ -1,5 +1,14 @@
 # Quality, performance and release acceptance
 
+## D238 — attached emails (Quality110)
+
+Core112, Mail UI173, CLI71 and Gmail49; no schema, fixture or protocol change.
+
+- `fm-mail` `tests/attached.rs`: 200,000 nested emails are parsed and dropped on a 512 KB stack; an encoded chain is not copied once per level; files past the parsed levels keep their place and bytes; ids, encodings, names and refusals.
+- `fm-core` `attached_message`: nested reading and saving, HTML cleaned with its pictures held back, stale and other-account ids, the depth limit, an encrypted email left sealed, and nothing left behind from an encrypted message.
+- `fm-engine` `files_inside_a_remote_attached_email_are_found_by_id`; `fm-cli` argument and output tests.
+- `gui-mail-selection`: the sheet's opening, nesting, way back, format, refusal and closing. `gui-html-message-body`: an attached email's remote images wait even where every sender's load.
+
 ## D236 — native CI timing checks (Quality109)
 
 Platform29; no schema, fixture or protocol change.

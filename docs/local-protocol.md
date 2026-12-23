@@ -345,10 +345,11 @@ The client holds a send for its Undo delay (a GUI setting; six seconds in the CL
 
 | Method | Acct | Description |
 | --- | --- | --- |
-| `attachment` | yes | Metadata for `id`, plus `path` to a freshly verified copy under `exports/` and `sha256`. An id `pgp:<message>:<index>:<size>:<sha256>` from `message_source` names a file inside an encrypted message; it is decrypted again and checked against its size and hash. |
+| `attachment` | yes | Metadata for `id`, plus `path` to a freshly verified copy under `exports/` and `sha256`. An id `pgp:<message>:<index>:<size>:<sha256>` from `message_source` names a file inside an encrypted message; it is decrypted again and checked against its size and hash. A file inside an attached email is `<attachment id>/<index>`, repeated for each email inside another. |
+| `attached_message` | yes | An attached email (`message/rfc822` or `.eml`) by attachment `id`, nested ids included: `subject`, sender, `sent_at`, `metadata`, `body_text`, `has_html`, `encrypted`, `attachments` with their nested ids, and `source_version`. Its sender is unchecked. Refuses `not_an_email` and `too_deep` (over 8 emails deep). |
 | `message_source` | yes | Raw RFC 822 text (cut at 256 KiB), HTML part, address metadata, `has_invite`: `id`, `source_version`, optional `decrypt`. For OpenPGP mail, the text and HTML are of the decrypted or unwrapped message and `pgp` says how: `{encrypted, inline, decryption: {state: decrypted\|sealed\|no_key\|unavailable\|failed, …}, signatures: [{status, key_id, fingerprint, signer, sender_matches, created_at, forwarded}], attachments, unprotected, headers}`; `raw` stays the source. Encrypted mail is decrypted only with `decrypt: true`; otherwise it is `sealed`, with `recipients` and `can_decrypt`. `unprotected` says inline armor had text or files outside it (the text is left out); `headers` is `{subject, altered}` from header protection, or null; `forwarded` marks a signature made for other recipients. |
 | `message_invite` | yes | A message's calendar invitation, linked to the cached event: `id`, `source_version`. |
-| `google_remote_attachment` | yes | Save an attachment of a server-only message (`id` `remote-att:<message>:<index>`) to a file. **live, session** |
+| `google_remote_attachment` | yes | Save an attachment of a server-only message (`id` `remote-att:<message>:<index>`, or nested as above) to a file. `message: true` returns an attached email like `attached_message` instead. **live, session** |
 
 ### Calendar
 
@@ -393,8 +394,8 @@ Only the engine fetches remote content. Received HTML is sanitised, with images 
 
 | Method | Acct | Description |
 | --- | --- | --- |
-| `message_html` | yes | Sanitised HTML for `id` + `source_version` (`html` or `html_path`), `resources`, `links`. No network. Encrypted mail has HTML only with `decrypt: true`. |
-| `message_image` | yes | `resource` N as a PNG `path` and a `state`; `cached_only` stays offline. |
+| `message_html` | yes | Sanitised HTML for `id` + `source_version` (`html` or `html_path`), `resources`, `links`. No network. Encrypted mail has HTML only with `decrypt: true`. `attached: true` takes the `id` and `source_version` from `attached_message`. |
+| `message_image` | yes | `resource` N as a PNG `path` and a `state`; `cached_only` stays offline. Takes `attached` like `message_html`. |
 | `sender_avatar` | — | Picture for `address` + `kind` (Gravatar by hashed address, or the domain icon) as a PNG `path`. |
 | `message_unsubscribe` | yes | For `id` + `source_version`: an RFC 8058 one-click POST now, or a `link` for the browser. |
 | `google_unsubscribe_mail` | yes | Unsubscribe by sending the list's mailto message through Gmail: `id`, `source_version`, `address` (the address the person confirmed; refused unless it is the one the message would go to), `fallback`. **live, session** |

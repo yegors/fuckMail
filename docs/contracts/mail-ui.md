@@ -1,5 +1,16 @@
 # Mail UI, reader and human composer
 
+## D238 — the attached email sheet (Mail UI173)
+
+- **Tile.** An attached email's tile has the mail icon and "EMAIL". Clicking it opens `AttachedEmailViewer`, for stored, encrypted-message and server-only mail alike; the download button is unchanged.
+- **Sheet.** Modal over the reader, up to 820 × 860. Its bar names what the email is attached to, and has HTML / Plain text, Download and Close. Below: subject, sender with the full address, date, To/Cc/Bcc, Reply to when it differs, the notice, the body, and its attachments as the reader's tiles.
+- **Notice.** "This is an attached file. Its sender and date can't be checked, so don't rely on them." always shows. No sender picture, reply, invitation or unsubscribe.
+- **Format.** Plain text first. HTML is chosen for this viewing only; an email with no text of its own opens as HTML. Remote images wait for Load images every time.
+- **Nested.** An email inside opens in the same sheet. Back, or `Esc`, returns to the last one where it was scrolled; `Esc` on the first closes. A click outside, or another conversation or account, closes the sheet.
+- **Can't open.** The reason and a Download button.
+
+Consumers: `MailView`, `AttachmentTile`, `HtmlMessageBody` (`attached`), `MessageTextRow` (the text row the reader and the sheet share); `gui-mail-selection`, `gui-html-message-body`.
+
 ## D235 — Reply all follows the newest message (Mail UI172)
 
 Replaces Mail UI165's rule for when the thread's Reply all button shows. Its order, fill and key, and each message's … menu, are unchanged.

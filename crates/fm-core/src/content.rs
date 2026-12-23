@@ -15,6 +15,7 @@ use crate::{
     attachment_content::{self, SourcePart},
     err, id, Result, Store,
 };
+use fm_mail::attached::AttachedFile;
 use rusqlite::OptionalExtension;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -567,6 +568,15 @@ impl Store {
     fn attachment_plan(&self, account: &str, attachment_id: &str) -> Result<AttachmentPlan> {
         id(account)?;
         id(attachment_id)?;
+        let (outer, inside) = fm_mail::attached::split_id(attachment_id);
+        if !inside.is_empty() {
+            // A file inside an attached email: the message's own attachment,
+            // and the way down from there.
+            let mut plan = self.attachment_plan(account, outer)?;
+            plan.result = json!({"account":account,"id":attachment_id,"message_id":plan.result["message_id"],"mime_type":plan.result["mime_type"],"state":plan.result["state"]});
+            plan.inside = inside;
+            return Ok(plan);
+        }
         if let Some(part) = crate::pgp::DecryptedPart::parse(attachment_id) {
             let source: String = self
                 .db
@@ -582,6 +592,7 @@ impl Store {
                 result,
                 export: None,
                 preview: false,
+                inside: Vec::new(),
                 decrypted: Some(Box::new((
                     self.google_blob_store(),
                     source,
@@ -613,6 +624,7 @@ impl Store {
             result,
             export,
             preview: false,
+            inside: Vec::new(),
             decrypted: None,
         })
     }
@@ -624,6 +636,9 @@ pub struct AttachmentPlan {
     result: Value,
     export: Option<(BlobStore, String, u64, String, Option<SourcePart>)>,
     preview: bool,
+    /// The way down to a file inside an attached email; empty for the
+    /// message's own attachments.
+    inside: Vec<usize>,
     /// A file inside an encrypted message: the source to decrypt, which part,
     /// and the keys.
     #[allow(clippy::type_complexity)]
@@ -640,46 +655,66 @@ pub struct AttachmentPlan {
 /// Largest attachment read for a preview; bigger files show their type only.
 const MAX_PREVIEW_BYTES: u64 = 64 * 1024 * 1024;
 
+/// A file read into memory, and whether it came from decrypting, so it must
+/// stay out of the caches that outlive the engine.
+pub(crate) struct OpenedFile {
+    pub file: AttachedFile,
+    pub decrypted: bool,
+}
+
 impl AttachmentPlan {
+    /// The account and attachment id this plan reads.
+    pub(crate) fn identity(&self) -> (String, String) {
+        let text = |key: &str| self.result[key].as_str().unwrap_or_default().to_owned();
+        (text("account"), text("id"))
+    }
+
+    fn profile(&self) -> Result<&Path> {
+        match (&self.decrypted, &self.export) {
+            (Some(decrypted), _) => Ok(&decrypted.0.profile),
+            (None, Some((blobs, ..))) => Ok(&blobs.profile),
+            (None, None) => Err(unavailable()),
+        }
+    }
+
+    /// Reads the file, verified against its message's source. Runs off the
+    /// writer.
+    pub(crate) fn open(&self) -> Result<OpenedFile> {
+        let decrypted = self.decrypted.is_some();
+        let outer = if let Some(decrypted) = &self.decrypted {
+            let (blobs, source, part, keys) = &**decrypted;
+            let raw = crate::local_content::read_source(blobs, source)?;
+            let (name, mime_type, bytes) = crate::pgp::decrypted_part(keys, raw, part)?;
+            AttachedFile {
+                name,
+                mime_type,
+                bytes,
+            }
+        } else if let Some((blobs, hash, size, name, source)) = &self.export {
+            AttachedFile {
+                name: name.clone(),
+                mime_type: self.result["mime_type"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+                bytes: attachment_content::read(blobs, hash, *size, source.as_ref())?,
+            }
+        } else {
+            return Err(unavailable());
+        };
+        let file = crate::attached_message::inside(outer, &self.inside)?;
+        Ok(OpenedFile { file, decrypted })
+    }
+
     /// Adds `path`, a verified copy under `exports/` named after the
     /// attachment, and `sha256` to an available attachment's description.
     /// Runs off the writer; a copy already verified in this process is not
     /// read again.
     pub fn export(self) -> Result<Value> {
-        let mut result = self.result;
-        if let Some(decrypted) = self.decrypted {
-            let (blobs, source, part, keys) = *decrypted;
-            let raw = crate::local_content::read_source(&blobs, &source)?;
-            let (name, mime_type, bytes) = crate::pgp::decrypted_part(&keys, raw, &part)?;
-            result["name"] = json!(name);
-            result["mime_type"] = json!(mime_type);
-            if self.preview {
-                let cache = crate::view_cache::ViewCache::new(&blobs.profile);
-                let key = crate::view_cache::key(&["attachment-preview", &part.hash]);
-                let (path, width, height) = match cache.cached_decrypted(&key) {
-                    Some(hit) => hit,
-                    None => match fm_mail::image_view::normalize_image(&bytes) {
-                        Ok(image) => (
-                            cache.store_decrypted(&key, &image.png)?,
-                            image.width,
-                            image.height,
-                        ),
-                        Err(error) => {
-                            result["preview_error"] = json!(error.code());
-                            return Ok(result);
-                        }
-                    },
-                };
-                result["preview_path"] = json!(path.to_str().ok_or_else(unavailable)?);
-                result["width"] = json!(width);
-                result["height"] = json!(height);
-                return Ok(result);
-            }
-            let path = export_bytes(&blobs.profile, &part.hash, &name, &bytes)?;
-            result["path"] = json!(path.to_str().ok_or_else(unavailable)?);
-            result["sha256"] = json!(part.hash);
-            return Ok(result);
+        if self.decrypted.is_some() || (!self.inside.is_empty() && self.export.is_some()) {
+            return self.export_opened();
         }
+        let mut result = self.result;
         if let (true, Some((blobs, hash, size, name, source))) = (self.preview, &self.export) {
             preview(&mut result, blobs, hash, *size, name, source.as_ref())?;
             return Ok(result);
@@ -691,6 +726,63 @@ impl AttachmentPlan {
             result["path"] = json!(path.to_str().ok_or_else(unavailable)?);
             result["sha256"] = json!(hash);
         }
+        Ok(result)
+    }
+
+    /// [`AttachmentPlan::export`] for a file that exists only inside another:
+    /// in an encrypted message or an attached email.
+    fn export_opened(self) -> Result<Value> {
+        let OpenedFile { file, decrypted } = self.open()?;
+        let profile = self.profile()?.to_owned();
+        let mut result = self.result;
+        let hash = format!("{:x}", Sha256::digest(&file.bytes));
+        result["name"] = json!(file.name);
+        result["mime_type"] = json!(file.mime_type);
+        result["size"] = json!(file.bytes.len());
+        if !self.preview {
+            let path = if decrypted {
+                export_bytes(&profile, &hash, &file.name, &file.bytes)?
+            } else {
+                export_from(&profile, &hash, file.bytes.len() as u64, &file.name, || {
+                    Ok(Box::new(std::io::Cursor::new(&file.bytes)) as Box<dyn Read + '_>)
+                })?
+            };
+            result["path"] = json!(path.to_str().ok_or_else(unavailable)?);
+            result["sha256"] = json!(hash);
+            return Ok(result);
+        }
+        let account = result["account"].as_str().unwrap_or_default().to_owned();
+        let cache = crate::view_cache::ViewCache::new(&profile);
+        let key = crate::view_cache::key(&["attachment-preview", &hash]);
+        let cached = if decrypted {
+            cache.cached_decrypted(&key)
+        } else {
+            cache.cached_image(&account, &key)
+        };
+        let (path, width, height) = match cached {
+            Some(hit) => hit,
+            None if file.bytes.len() as u64 > MAX_PREVIEW_BYTES => {
+                result["preview_error"] = json!("too_large");
+                return Ok(result);
+            }
+            None => match fm_mail::image_view::normalize_image(&file.bytes) {
+                Ok(image) => {
+                    let path = if decrypted {
+                        cache.store_decrypted(&key, &image.png)?
+                    } else {
+                        cache.store_image(&account, &key, &image.png)?
+                    };
+                    (path, image.width, image.height)
+                }
+                Err(error) => {
+                    result["preview_error"] = json!(error.code());
+                    return Ok(result);
+                }
+            },
+        };
+        result["preview_path"] = json!(path.to_str().ok_or_else(unavailable)?);
+        result["width"] = json!(width);
+        result["height"] = json!(height);
         Ok(result)
     }
 }

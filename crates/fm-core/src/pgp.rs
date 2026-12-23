@@ -1541,32 +1541,13 @@ pub fn decrypted_attachments(message: &str, parsed: &mail_parser::Message<'_>) -
 }
 
 fn attachment_entry(message: &str, index: usize, part: &mail_parser::MessagePart<'_>) -> Value {
-    use mail_parser::MimeHeaders;
     let bytes = part.contents();
-    let mime_type = part
-        .content_type()
-        .map(|ct| {
-            format!(
-                "{}/{}",
-                ct.c_type,
-                ct.c_subtype.as_deref().unwrap_or("octet-stream")
-            )
-        })
-        .unwrap_or_else(|| "application/octet-stream".into());
-    let name: String = part
-        .attachment_name()
-        .unwrap_or("attachment.bin")
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(255)
-        .collect();
-    json!({
-        "id": format!("pgp:{message}:{index}:{}:{:x}", bytes.len(), Sha256::digest(bytes)),
-        "name": name,
-        "mime_type": mime_type,
-        "size": bytes.len(),
-        "state": "available",
-    })
+    let id = format!(
+        "pgp:{message}:{index}:{}:{:x}",
+        bytes.len(),
+        Sha256::digest(bytes)
+    );
+    crate::attached_message::listed(&id, part)
 }
 
 /// A decrypted attachment named by an id from [`decrypted_attachments`]:
