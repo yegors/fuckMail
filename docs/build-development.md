@@ -113,7 +113,7 @@ Use `--account ID google connect --email ADDRESS --reauthorize` for explicit rec
 
 `scripts/dev.sh test --preset release` builds and runs every CTest test, as CI does:
 
-- `rust-test-build` compiles the Rust test binaries; `rust-workspace` runs `cargo test --workspace --locked`.
+- `rust-test-build` compiles the Rust test binaries; `rust-workspace` runs `cargo test --workspace --locked`. In release both use the `release-test` profile: the shipped programs' optimization level without link-time optimization, which would run again for every test binary.
 - `gui-smoke`, `gui-live-empty`, `gui-integration`, `gui-attachments` and `gui-startup-recovery` run the built app with the real engine on disposable profiles.
 - The other `gui-*` tests are Qt unit and UI tests in [gui/CMakeLists.txt](../gui/CMakeLists.txt).
 
@@ -121,7 +121,7 @@ GUI tests need no display: CTest runs them with `QT_QPA_PLATFORM=offscreen` and 
 
 `test` doesn't forward arguments to CTest. For one test, run the CTest from `.tools/bootstrap` in the checkout with the Qt kit's `bin` on PATH (Windows GUI tests need it to load Qt), for example `ctest --preset release -R gui-smoke`.
 
-Known timing issues: `gui-startup-recovery` can time out when cargo rebuilds inside its 90-second limit (it passes alone), the link-hover check in `gui-html-view` fails intermittently, and some GUI timing checks run near their limits in Debug builds, so judge the suite on release.
+Known timing issues: `gui-startup-recovery` can time out when cargo rebuilds inside its 90-second limit (it passes alone), and some GUI timing checks run near their limits in Debug builds, so judge the suite on release.
 
 [CONTRIBUTING.md](../CONTRIBUTING.md) lists the checks to run before sending a change.
 

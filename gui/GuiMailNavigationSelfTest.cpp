@@ -542,7 +542,7 @@ void GuiMailNavigationSelfTest::step() {
             finish("The source-verified deferred-click candidate changed geometry before input: " + geometryDiagnostic(find(m_window->contentItem(),"conversationRow_"+m_deferredFirst),m_window)); return;
         }
         m_stage=93; break;
-    case 93:
+    case 93: {
         if (m_backend.loading() || m_backend.draftBusy() || m_backend.mutationInFlight()
             || m_backend.conversation()["id"].toString()!=m_deferredFirst || !m_backend.m_pending.isEmpty()) return;
         if (m_backend.conversation()["messages"].toList().first().toMap()["unread"].toBool()) return;
@@ -550,7 +550,20 @@ void GuiMailNavigationSelfTest::step() {
         qInfo() << "Native mail delegate retained through actual read-on-open: identical item, current row fields and nonzero viewport" << m_retainedListY;
         m_deferredHoldArmed=true;
         if (!click("conversationRow_"+m_deferredSecond)) { m_deferredHoldArmed=false; return; }
+        // The reviewed row now folds away, and is gone in 190 ms. Hold it as it
+        // starts: how long the flag receipt takes must not decide whether the
+        // row is still there to click. A list refresh meanwhile puts the kept
+        // row back, so that one is held too.
+        if (!m_backend.m_leavingTimer.isActive() || m_backend.m_leavingRow["id"].toString()!=m_deferredFirst) {
+            finish("Opening the next row did not start the reviewed row's fold."); return;
+        }
+        m_backend.m_leavingTimer.stop();
+        m_backend.m_leavingRow["leaving"]=false;
+        auto rows=m_backend.m_conversations;
+        for (auto &value:rows) if (value.toMap()["id"].toString()==m_deferredFirst) value=m_backend.m_leavingRow;
+        if (m_backend.publishConversations(std::move(rows))) emit m_backend.conversationsChanged();
         m_stage=94; break;
+    }
     case 94:
         if (!m_deferredHeld || m_backend.draftBusy() || !m_backend.m_pending.isEmpty()) return;
         if (!m_deferredOk || !m_backend.mutationInFlight() || m_backend.selectedId()!=m_deferredSecond) {
@@ -560,9 +573,12 @@ void GuiMailNavigationSelfTest::step() {
             const auto row=m_backend.conversations()[index].toMap();
             if (row["id"].toString()==m_deferredFirst) { m_deferredClickedRow=row; m_deferredClickedIndex=int(index); }
         }
+        if (auto row=find(m_window->contentItem(),"conversationRow_"+m_deferredFirst); row && !m_settled(m_window,row)) return;
         if (!click("conversationRow_"+m_deferredFirst)) { finish("The previously reviewed row disappeared before the controlled deferred click."); return; }
+        m_backend.m_leavingTimer.start();
         if (!m_backend.mutationInFlight() || !m_deferredDelegate || m_backend.selectedId()!=m_deferredFirst) {
-            finish("A clicked reader did not open immediately while retaining the pending durable mutation receipt."); return;
+            finish(QString("A clicked reader did not open immediately while retaining the pending durable mutation receipt (open %1, saving %2, receipt held %3).")
+                .arg(m_backend.selectedId()).arg(m_backend.mutationInFlight()).arg(bool(m_deferredDelegate))); return;
         }
         m_backend.loadConversations(false,true); m_stage=95; break;
     case 95: {
@@ -1209,10 +1225,14 @@ void GuiMailNavigationSelfTest::step() {
     }
     case 72:
         if (!senderPopup()) { m_stage=70; break; }
+        // The card grows as its rows load, and a click beside a row only closes it.
+        if (auto row=find(m_window->contentItem(),"senderCardRow_windscribe-thread-005"); !row || !m_settled(m_window,row)) return;
         if (!click("senderCardRow_windscribe-thread-005")) return;
         m_stage=73; break;
     case 73:
         if (m_backend.loading() || m_backend.mutationInFlight() || senderPopup()) return;
+        // The row is read again before it is reviewed, and neither flag above covers that read.
+        if (const auto members=m_backend.conversation()["messages"].toList(); members.isEmpty() || members.first().toMap()["unread"].toBool()) return;
         m_stage=74;
         arrivalCli({"mail","read","windscribe-thread-005"},[this](const auto &result) {
             const auto members=result["messages"].toArray();

@@ -4,6 +4,7 @@
 #include <QTimer>
 #include <QElapsedTimer>
 #include "MailBackend.h"
+#include "SelfTestInput.h"
 
 // Runs only against a newly allocated disposable profile via --self-test.
 // Uses the real local engine and an independent real CLI process.
@@ -47,6 +48,7 @@ private:
     QElapsedTimer m_captureWait;
     int m_stage = 0, m_ticks = 0, m_loadedCount = 0;
     int m_lastTracedStage = -1;
+    SettledItem m_settled;
     QTimer m_timer;
     QProcess m_cli;
 };

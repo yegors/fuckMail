@@ -2,6 +2,13 @@
 
 Notable changes to fuckMail. There are no tagged releases yet; everything is unreleased.
 
+## 2026-12-22
+
+- fuckMail and `fm` no longer report an unexpected engine process when the engine was killed and a new one is just starting; they connect to the new one.
+- A link shows as clickable as soon as the pointer enters a message, not only once the pointer moves again.
+- An opened reply settles within its time limit on a slow computer too, instead of following the thread for much longer.
+- `scripts/dev.sh bootstrap` rebuilds its Python environment when the Python it was made with is gone.
+
 ## 2026-12-09
 
 - Unfolding a reply's quote with "···" no longer scrolls what you've written out of view.

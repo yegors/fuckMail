@@ -2778,3 +2778,15 @@ The founder tried D229's quote and found it broken. Unfolding "···" scrolled 
 - **Verification.** On macOS (arm64, debug build): the composition tests, clippy with warnings denied, `gui-mail-selection`, `gui-integration` and `gui-composer-input` (five runs in a row) pass, and a screenshot shows typed text staying in place above the unfolded text quote.
 
 Core110, Mail UI170, CLI70, Quality107.
+
+## D236 — The native CI failures, by cause (2026-12-23T00:28:03Z)
+
+The platform jobs of the native workflow had been red on main since November, which hid real regressions. The founder asked for causes to be fixed, with no blanket retries, skipped or loosened checks, or longer limits. Timing failures were reproduced on macOS by pausing the test processes at random, as a busy runner does.
+
+- **Found, Ubuntu bootstrap.** The cached Python environment links to an interpreter patch version the runner image no longer has, and `python -m venv` cannot write through the dead link. Bootstrap now runs the environment's Python, and rebuilds the environment from nothing when it does not start.
+- **Found, unexpected engine peer.** A real race in the product. A killed engine leaves `engine.json`, and the next one listened before replacing it, so a client could check the old PID against the new process and refuse it for good. Engine, CLI and GUI are fixed (Platform29).
+- **Found, link hover.** A real fault: the first pointer event over a message is an enter, which the HTML view ignored, so a link took its pointer cursor only on the next move.
+- **Found, reply reveal.** A real fault: its limits of 250 ms and 3 s were counted in timer passes, and a pass takes a frame, so slow frames stretched them. They are now measured in time.
+- **Found, tests.** The walkthrough clicked while the launch splash still covered the window, or where an item was before its layout ran; it now waits for the splash and clicks only what a drawn frame shows at rest. It also raced a row that folds away after 190 ms, a search's 25 ms delay and a read still being saved. `gui-calendar-search` set sync state by hand while an earlier answer could still replace it. `gui-debug-console` timed a 200 ms slide by the clock; it still allows 300 ms, but no longer counts time the whole process was paused.
+- **Found, `rust-test-build`.** Every test binary repeated the shipped programs' link-time optimization. Release tests now use a `release-test` profile without it, at the same optimization level: with dependencies cached the build took 119 s instead of 332 s side by side. The 900 s limit is unchanged, and shipped programs are built as before.
+- **Not changed.** The advisories job is separate work.

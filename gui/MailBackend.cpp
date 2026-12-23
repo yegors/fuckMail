@@ -180,6 +180,13 @@ MailBackend::MailBackend(QString profile, QString engine, QObject *parent, bool 
     connect(&m_socket, &QLocalSocket::connected, this, [this] {
         QString trustError;
         if (!verifyEnginePeer(m_socket.socketDescriptor(), m_enginePid, trustError)) {
+            // A new engine may have replaced a killed one since its discovery
+            // was read. It removes the old file before it listens, so the file
+            // then differs and the connect timer checks the new one in full.
+            // An unchanged file means an unexpected process, which is final.
+            QString changed;
+            const auto now = readPrivateDiscovery(m_profile, changed);
+            if (now["pid"].toInteger() != m_enginePid || now["token"].toString() != m_token) { m_socket.abort(); return; }
             m_connectTimer.stop(); fail(trustError); m_socket.abort(); return;
         }
         request("hello", {}, {{"token", m_token}, {"client", "gui"}}, [this](auto result, bool ok) {

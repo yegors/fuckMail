@@ -1233,7 +1233,7 @@ Item {
         // A reply turned into a forward, or back, fades in as it changes.
         if (replyRevealIdentity !== composerIdentity && reply.visible) replyOpening.restart()
         replyRevealIdentity = composerIdentity
-        replyReveal.pass = 0; replyReveal.stable = 0; replyReveal.lastHeight = -1; replyReveal.focused = false; replyReveal.scrolled = false
+        replyReveal.startedAt = Date.now(); replyReveal.stable = 0; replyReveal.lastHeight = -1; replyReveal.focused = false; replyReveal.scrolled = false
         replyPinned = true
         replyReveal.restart()
     }
@@ -1245,17 +1245,20 @@ Item {
     Timer {
         id: replyReveal
         objectName: "replyReveal"
+        // A pass takes a frame, however long that is, so the limits are
+        // measured in time and not in passes.
         interval: 16; repeat: true
-        property int pass: 0
+        property double startedAt: 0
+        property double heldSince: 0
         property int stable: 0
         property real lastHeight: -1
         property bool focused: false
         property bool scrolled: false
         onTriggered: {
             if (!mail.visible || !mail.replyOpen || mail.replyRevealIdentity !== mail.composerIdentity) { stop(); return }
-            ++pass
-            const height = reader.contentHeight
+            const now = Date.now(), height = reader.contentHeight
             stable = height === lastHeight ? stable+1 : 0
+            if (!stable) heldSince = now
             lastHeight = height
             if (reply.visible && reply.height > 0) {
                 const bottom = Math.max(0, height - reader.height)
@@ -1277,7 +1280,9 @@ Item {
                 backend.remember("readerY", target)
                 if (!focused) { reply.focusEditor(); focused = true }
             }
-            if (((stable >= 15 && mail.members.length > 0) || pass >= 190) && !revealScroll.running) stop()
+            // A few passes too: right after a stall, the layout may still be due.
+            const held = stable >= 3 && now - heldSince >= 250 && mail.members.length > 0
+            if ((held || now - startedAt >= 3000) && !revealScroll.running) stop()
         }
         // Left floating over the message it answers, the reply isn't followed.
         onRunningChanged: if (!running) mail.replyPinned = mail.replyWhollyShown()

@@ -80,6 +80,14 @@ def environment():
     return env
 
 
+def venv_works():
+    """A cached or copied venv outlives the Python its interpreter links to."""
+    try:
+        return subprocess.run([str(PYTHON), "-c", ""], stderr=subprocess.DEVNULL).returncode == 0
+    except OSError:
+        return False
+
+
 def bootstrap():
     if sys.version_info < (3, 9):
         raise RuntimeError("Python 3.9+ is required for developer tooling")
@@ -90,8 +98,10 @@ def bootstrap():
     if HOST == "Darwin":
         run("xcrun", "--find", "clang++")
     TOOLS.mkdir(exist_ok=True)
-    if not PYTHON.exists():
-        run(sys.executable, "-m", "venv", VENV)
+    if not venv_works():
+        # Clear it first: venv cannot replace a dangling interpreter link, and
+        # its installed tools start with the old interpreter's path.
+        run(sys.executable, "-m", "venv", "--clear", VENV)
     requirements = ROOT / "scripts/bootstrap-requirements.txt"
     digest = hashlib.sha256(requirements.read_bytes()).hexdigest()
     stamp = VENV / ".requirements-sha256"

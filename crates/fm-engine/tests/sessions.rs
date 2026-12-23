@@ -266,6 +266,39 @@ async fn killed_engine_recovers_an_unread_draft_receipt_without_repeating_it() {
     wait_stopped(&profile).await;
 }
 
+#[tokio::test]
+async fn a_killed_engines_discovery_is_gone_before_the_next_engine_listens() {
+    let temp = tempfile::tempdir().unwrap();
+    let profile = temp.path().join("profile");
+    let mut killed = owned_engine(&profile).await;
+    let stale = fm_ipc::read_discovery(&profile).unwrap();
+    killed.0.kill().unwrap();
+    killed.0.wait().unwrap();
+    assert!(fm_ipc::read_discovery(&profile).is_ok_and(|d| d == stale));
+    let restarting = tokio::spawn({
+        let profile = profile.clone();
+        async move { owned_engine(&profile).await }
+    });
+    // The new engine is listening as soon as its PID fails the stale check.
+    let deadline = tokio::time::Instant::now() + fm_ipc::STARTUP_TIMEOUT;
+    loop {
+        match fm_ipc::connect(&stale).await {
+            Ok(_) => panic!("the new engine passed for the killed one"),
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => break,
+            Err(_) => assert!(
+                tokio::time::Instant::now() < deadline,
+                "the new engine did not listen"
+            ),
+        }
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    assert!(
+        !fm_ipc::read_discovery(&profile).is_ok_and(|d| d == stale),
+        "a client could still pair the killed engine's PID with the new one"
+    );
+    drop(restarting.await.unwrap());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn partial_frame_owner_does_not_stall_another_client_or_keep_engine_after_disconnect() {
     let temp = tempfile::tempdir().unwrap();

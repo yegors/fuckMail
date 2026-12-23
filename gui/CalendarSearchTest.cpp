@@ -470,6 +470,8 @@ class CalendarSearchTest {
         require(sync->property("text").toString() == "Syncing" && sync->property("tip").toString().contains("Last successful mail sync: "), "running label matches the design; the tip keeps the previous successful time");
         // Clicking back into the app wakes the sync this window runs, once per 10 s,
         // never an account it does not sync.
+        // The refresh above asks for the state again; its answer would replace what is set here.
+        await([&]{return !h.backend.m_googleSyncPolling;}, "the refresh's state arrives");
         row=h.backend.m_googleSync["personal"].toMap(); row["owned"]=true; h.backend.m_googleSync["personal"]=row;
         h.backend.m_googleSync["workspace"]=QVariantMap{{"account","workspace"},{"active",true},{"owned",false}};
         const auto beforeWake=h.methods.count("google_sync_refresh");
